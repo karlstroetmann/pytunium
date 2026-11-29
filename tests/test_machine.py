@@ -3,10 +3,12 @@
 import os
 import unittest
 
+import pytunium
 from pytunium import parse, Machine
 from pytunium.values import UNINIT, ReturnAddress, SavedLV, StringRef, java_div, java_rem
 
-EXAMPLES = os.path.join(os.path.dirname(__file__), "..", "pytunium", "examples")
+# the examples of the package (in the repository or in the installed package)
+EXAMPLES = os.path.join(os.path.dirname(pytunium.__file__), "examples")
 
 HEADER = """\
 .class public Test
