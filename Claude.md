@@ -8,7 +8,7 @@ The simulator should show three columns.
  * The first column should show the assembler program written in the syntax of `pytunia`.
  * The second column should show the stack.
    The top of stack, i.e. the cell pointed to by the stack pointer `SP` and the
-   the beginning of the stack frame, i.e. the cell pointed to by the local variable pointer `LP`
+   the beginning of the stack frame, i.e. the cell pointed to by the local variable pointer `LV`
    should be highlighted.
  * The third column would be a working area:
    For example, if the next assembler command is `iadd`, then the two numbers that are taken

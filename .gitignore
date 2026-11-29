@@ -5,6 +5,7 @@ dist/
 .venv/
 # conflict copies of iCloud Drive
 * 2.*
-# autosave and lock files of Emacs
+# autosave, lock and backup files of Emacs
 \#*#
 .#*
+*~
