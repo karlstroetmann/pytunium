@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pytunium"
+dynamic = ["version"]
+description = "A simulator for programs written in the JVM assembler language of pytunia"
+readme = "README.md"
+requires-python = ">=3.10"
+# pytunia checks the syntax of the programs; the simulator also runs without it
+dependencies = ["pytunia>=0.5"]
+authors = [{name = "Karl Stroetmann"}]
+keywords = ["jvm", "assembler", "simulator", "stack machine", "education", "pytunia"]
+classifiers = [
+    "Intended Audience :: Education",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Education",
+    "Topic :: Software Development :: Assemblers",
+]
+
+[project.scripts]
+pytunium = "pytunium.__main__:main"
+
+[tool.setuptools]
+packages = ["pytunium"]
+
+[tool.setuptools.package-data]
+pytunium = ["examples/*.jas"]
+
+[tool.setuptools.dynamic]
+version = {attr = "pytunium.__version__"}

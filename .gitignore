@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
+# conflict copies of iCloud Drive
+* 2.*
+# autosave and lock files of Emacs
+\#*#
+.#*
