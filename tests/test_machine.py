@@ -179,6 +179,7 @@ class TestFrames(unittest.TestCase):
         self.assertEqual(m.sp, 4)
         self.assertEqual(m.memory[4], 12)
         self.assertEqual(ev.gives[0].slot, "$0")
+        self.assertIn("SP = 4, LV = 0", ev.notes[-1][0])
 
 
 class TestErrors(unittest.TestCase):

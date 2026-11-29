@@ -68,6 +68,7 @@ animation).
 |---------------------------|----------------------------------------------------------|
 | **Play** / Return         | runs the program, animated with the chosen speed         |
 | **Step** / Space, →       | executes one instruction                                 |
+| **Step Over** / ⇧Space, ⇧→ | like Step, but a method call is executed completely (see below) |
 | **Stop** / Return, Esc    | stops Play                                               |
 | **Reset** / ⌘R (Ctrl+R)   | reloads the file from disk and starts again              |
 | **Open…** / ⌘O (Ctrl+O)   | loads another program                                    |
@@ -78,6 +79,15 @@ animation).
 
 Reset reads the file again, so you can edit the program in an editor and
 press Reset to simulate the new version.
+
+**Step Over** is named after the button of the same name in debuggers.  If the
+next instruction is `invokestatic`, the whole call is executed, including all
+the calls made inside it, and the simulation stops at the instruction after
+the call.  The call and the return are animated; the body of the method runs
+without animation.  A breakpoint, a warning or an error inside the call stops
+it earlier, and so does Stop.  For any other instruction, Step Over does the
+same as Step, so pressing Step Over repeatedly walks through `main` without
+descending into the methods it calls.
 
 ## The memory model
 

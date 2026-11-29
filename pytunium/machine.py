@@ -813,8 +813,7 @@ class Machine:
             self._formula([T("return "), S("$0"), T(" from "), T(m.name, "label")],
                           [T("continue at "), S("$%d" % first)],
                           [T("LV := "), S("$%d" % (first + 1))])
-        self._note("The frame of %s is removed: SP = %d, LV = %d."
-                   % (m.name, self.sp + (kind != "void"), self.lv))
+        self._note("The frame of %s is removed: SP = %d, LV = %d." % (m.name, self.sp, self.lv))
 
     def _op_ireturn(self, insn):
         self._return(insn, "int")
