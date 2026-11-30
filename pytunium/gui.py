@@ -63,6 +63,13 @@ def _ease(t):
     return 4 * t * t * t if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2
 
 
+def _local_label(method, k):
+    """The label of the cell of local variable k: "LV+1", or "LV+1 s" if the
+    method names it s (.locals)."""
+    name = method.local_name(k)
+    return "LV+%d" % k if name is None else "LV+%d %s" % (k, name)
+
+
 def _highlight_spans(line):
     """The spans (start, end, tag) for the syntax highlighting of a line."""
     spans, words = [], []
@@ -755,12 +762,33 @@ class App:
         g.x_cell = g.x_addr + cw
         g.cell_w = 15 * cw
         g.x_role = g.x_cell + g.cell_w + cw
-        g.x_bracket = g.x_role + 11 * cw
+        g.x_bracket = g.x_role + self._role_width() * cw
         g.stack_right = g.x_bracket + 11 * cw
         g.work_x = g.stack_right + 3 * cw
         g.work_w = max(W - g.work_x - g.pad, 24 * cw)
         g.rows = max(3, (g.bottom - g.head) // g.row)
         return g
+
+    @staticmethod
+    def _other_locals_text(frame):
+        """The sentence about the local variables of main besides args."""
+        n = frame.n_locals
+        if n == 1:
+            return ""
+        names = frame.method.local_names[1:n]
+        return "  %s reserved for its other local variable%s%s." % (
+            "The cell LV+1 is" if n == 2 else "The cells LV+1 … LV+%d are" % (n - 1),
+            "" if n == 2 else "s", " (%s)" % ", ".join(names) if names else "")
+
+    def _role_width(self):
+        """The width of the labels next to the cells ("LV+1 s", "return addr")
+        in characters, so that the names of the local variables fit."""
+        width = 11
+        if self.program is not None:
+            for m in self.program.methods:
+                for k in range(len(m.local_names)):
+                    width = max(width, len(_local_label(m, k)) + 1)
+        return width
 
     def _auto_view(self, ev):
         """Chooses the visible part of the stack, so that SP and the cells
@@ -911,8 +939,10 @@ class App:
                 c.create_text((x0 + x1) / 2, ym, text=text, font=self.f_code, fill=color)
             c.create_text(g.x_addr, ym, text=str(addr), anchor="e", font=self.f_small,
                           fill=C["dim"])
-            label = {"arg": "LV+%d" % (addr - f.lv), "local": "LV+%d" % (addr - f.lv),
-                     "return": "return addr", "savedlv": "saved LV"}.get(role, "")
+            if role in ("arg", "local"):
+                label = _local_label(f.method, addr - f.lv)
+            else:
+                label = {"return": "return addr", "savedlv": "saved LV"}.get(role, "")
             if label:
                 own = f is current
                 c.create_text(g.x_role, ym, text=label, anchor="w",
@@ -1003,10 +1033,7 @@ class App:
                     "bookkeeping cells of the frame: the return address and the saved "
                     "value of LV.  The operand stack of main starts above them.\n\n"
                     "Press Step to execute the first instruction, or Play to run the "
-                    "program." % (
-                        "" if main.n_locals == 1 else
-                        "  The cells LV+1 … LV+%d are reserved for its other local "
-                        "variables." % (main.n_locals - 1)))
+                    "program." % self._other_locals_text(main))
             c.create_text(x0, y, text=text, anchor="nw", width=width,
                           font=self.f_ui, fill=C["text"])
             self._draw_next(m.current_instruction())

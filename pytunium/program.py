@@ -12,7 +12,10 @@ The tokens follow pytunia's scanner (which is a port of Jasmin's scanner):
 
 Every statement occupies one line, and a label stands on a line of its own.
 Types may be written as descriptors of the JVM ("(I)I") or as in Java
-("(int) int"), just as pytunia accepts them.
+("(int) int"), just as pytunia accepts them.  As in pytunia, a method can
+declare the names of its local variables with ".locals n, s, i" instead of
+".limit locals 3"; the names stand for the local variables 0, 1, 2 and can
+be used instead of the numbers, e.g. "iload s" or "iinc i 1".
 
 This module only checks what the simulator needs.  The authoritative check of
 the syntax is done by pytunia itself (see validate.py).
@@ -156,11 +159,25 @@ class Method:
     max_stack: int = 1      # Jasmin's default if .limit stack is missing
     max_locals: int = 1     # Jasmin's default if .limit locals is missing
     stack_given: bool = False
-    locals_given: bool = False
+    locals_given: bool = False  # .limit locals or .locals
+    names_given: bool = False   # .locals
+    local_names: list = field(default_factory=list)    # declared by .locals
 
     @property
     def descriptor(self):
         return "(" + "".join(self.params) + ")" + self.result
+
+    def local_name(self, k):
+        """The name of local variable k, or None if it has no name."""
+        return self.local_names[k] if 0 <= k < len(self.local_names) else None
+
+    @property
+    def locals_directive(self):
+        """The directive that gives the number of local variables, e.g.
+        ".limit locals 2" or ".locals n, s"."""
+        if self.names_given:
+            return ".locals " + ", ".join(self.local_names)
+        return ".limit locals %d" % self.max_locals
 
     @property
     def is_static(self):
@@ -440,6 +457,39 @@ def is_number(s):
     return bool(re.fullmatch(r"[-+]?(0x[0-9a-fA-F]+|[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?[dDfF]?)", s))
 
 
+_LOCAL_NAME = re.compile(_IDENTIFIER)
+
+
+def is_local_name(s):
+    """True if s can be the name of a local variable (an identifier of
+    Java)."""
+    return bool(_LOCAL_NAME.fullmatch(s))
+
+
+def split_local_names(words):
+    """The names of a .locals directive, given as the words that follow it
+    (the commas may be part of the words, e.g. ["n,", "s,", "i"]).  Raises
+    ValueError if the names are not separated by commas, if one of them is
+    not an identifier, or if a name occurs twice (as pytunia does)."""
+    text = " ".join(words)
+    if not text:
+        return []
+    names = []
+    for part in text.split(","):
+        name = part.strip()
+        if not name:
+            raise ValueError("missing name in the list of .locals")
+        if " " in name:
+            raise ValueError("the names after .locals must be separated by "
+                             "commas: '%s'" % name)
+        if not is_local_name(name):
+            raise ValueError("'%s' is not a valid name for a local variable" % name)
+        if name in names:
+            raise ValueError("the local variable '%s' is declared twice" % name)
+        names.append(name)
+    return names
+
+
 # ---------------------------------------------------------------------------
 # the parser
 # ---------------------------------------------------------------------------
@@ -460,6 +510,10 @@ class _Parser:
         self.method = None          # the method being read
         self.skip_until = None      # end of a block that is skipped
         self.pending_labels = []    # labels waiting for their instruction
+        # the instructions of the method that name a local variable; the
+        # names are looked up at the end of the method, since .locals may
+        # follow them
+        self.named_locals = []
 
     def error(self, line, msg):
         self.errors.append((line, msg))
@@ -556,6 +610,7 @@ class _Parser:
                 params, result = [], "V"
         self.method = Method(name, params, result, frozenset(access), lineno)
         self.pending_labels = []
+        self.named_locals = []
 
     def end_method(self, lineno):
         m = self.method
@@ -563,6 +618,14 @@ class _Parser:
         for label in self.pending_labels:
             m.labels[label] = len(m.code)
         self.pending_labels = []
+        for insn in self.named_locals:
+            name = insn.args[0]
+            if name in m.local_names:
+                insn.args = (m.local_names.index(name),) + insn.args[1:]
+            else:
+                self.error(insn.line, "%s: '%s' is not declared as a local variable "
+                                      "(with .locals)" % (insn.name, name))
+        self.named_locals = []
         self.methods.append(m)
         self.method = None
 
@@ -576,8 +639,23 @@ class _Parser:
                 m.max_stack = parse_int(words[2])
                 m.stack_given = True
             elif words[1] == "locals":
-                m.max_locals = parse_int(words[2])
+                if m.names_given:
+                    self.error(lineno, _BOTH_LOCALS)
+                else:
+                    m.max_locals = parse_int(words[2])
                 m.locals_given = True
+        elif d == ".locals":
+            if m.names_given:
+                self.error(lineno, "a method can have only one .locals directive")
+            elif m.locals_given:
+                self.error(lineno, _BOTH_LOCALS)
+            else:
+                try:
+                    m.local_names = split_local_names(words[1:])
+                except ValueError as e:
+                    self.error(lineno, str(e))
+                m.max_locals = len(m.local_names)
+            m.locals_given = m.names_given = True
         elif d in BLOCK_DIRECTIVES:
             self.skip_until = BLOCK_DIRECTIVES[d]
         elif d in (".method", ".class", ".super", ".field"):
@@ -651,14 +729,24 @@ class _Parser:
                 raise ValueError("no operand expected")
             insn.op = "iconst"
             insn.args = (-1 if name == "iconst_m1" else int(name[-1]),)
-        elif name in LOCAL_INDEX:
+        elif name in LOCAL_INDEX or name in ("iinc", "iinc_w"):
             insn.op = name.removesuffix("_w")
-            insn.args = ints(1)
-            if not 0 <= insn.args[0] <= 65535:
-                raise ValueError("the index of a local variable must be in 0..65535")
-        elif name in ("iinc", "iinc_w"):
-            insn.op = "iinc"
-            insn.args = ints(2)
+            count = 2 if insn.op == "iinc" else 1
+            if ops and ops[0].kind == "word" and is_local_name(words[0]):
+                # the name of a local variable: replaced by its number at
+                # the end of the method (end_method)
+                if len(ops) != count or any(t.kind != "word" for t in ops):
+                    raise ValueError("expected a local variable and an integer"
+                                     if count == 2 else "expected one local variable")
+                rest = tuple(parse_int(w) for w in words[1:])
+                if None in rest:
+                    raise ValueError("expected an integer, found '%s'" % words[1])
+                insn.args = (words[0],) + rest
+                self.named_locals.append(insn)
+            else:
+                insn.args = ints(count)
+                if not 0 <= insn.args[0] <= 65535:
+                    raise ValueError("the index of a local variable must be in 0..65535")
         elif name == "bipush":
             insn.args = ints(1)
             if not -128 <= insn.args[0] <= 127:
@@ -720,9 +808,9 @@ class _Parser:
             if m.is_initializer:
                 continue            # never executed by the simulator
             if m.max_locals < len(m.params):
-                self.warn(m.line, "%s has %d parameter%s, but .limit locals is %d"
+                self.warn(m.line, "%s has %d parameter%s, but %s"
                           % (m.name, len(m.params), "" if len(m.params) == 1 else "s",
-                             m.max_locals))
+                             _locals_limit(m)))
             for p in m.params + [m.result]:
                 if p in ("J", "D"):
                     self.warn(m.line, "long and double values are not supported")
@@ -732,9 +820,9 @@ class _Parser:
                 if insn.op in ("iload", "istore", "aload", "astore", "iinc") \
                         and insn.args and insn.args[0] >= max(m.max_locals, len(m.params)):
                     self.warn(insn.line,
-                              "'%s' uses local variable %d, but .limit locals is %d "
+                              "'%s' uses local variable %d, but %s "
                               "(the JVM would reject this method)"
-                              % (insn.text, insn.args[0], m.max_locals))
+                              % (insn.text, insn.args[0], _locals_limit(m)))
                 if not insn.supported:
                     self.warn(insn.line, "'%s' is not supported by the simulator: %s"
                               % (insn.text, insn.reason))
@@ -787,6 +875,20 @@ class _Parser:
                          for m in self.methods):
                 insn.supported = False
                 insn.reason = "there is no method %s in this file" % ref.java()
+
+
+_BOTH_LOCALS = ".locals replaces .limit locals: a method cannot have both"
+
+
+def _locals_limit(m):
+    """The number of local variables of the method m, for warnings, e.g.
+    ".limit locals is 2"."""
+    if m.names_given:
+        n = len(m.local_names)
+        return ".locals declares %s" % ("no variables" if n == 0 else
+                                        "only 1 variable" if n == 1 else
+                                        "only %d variables" % n)
+    return ".limit locals is %d" % m.max_locals
 
 
 PRINTABLE = frozenset(["I", "C", "Z", "B", "S", "Ljava/lang/String;",

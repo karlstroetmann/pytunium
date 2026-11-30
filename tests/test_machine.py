@@ -182,6 +182,76 @@ class TestFrames(unittest.TestCase):
         self.assertIn("SP = 4, LV = 0", ev.notes[-1][0])
 
 
+SUM_NAMES = """
+.method public static sum(int) int
+    .locals n, s
+    .limit stack 2
+    iconst_0
+    istore s
+loop:
+    iload n
+    ifeq finish
+    iload s
+    iload n
+    iadd
+    istore s
+    iinc n -1
+    goto loop
+finish:
+    iload s
+    ireturn
+.end method
+"""
+
+
+def texts(formula):
+    """The text of the first line of a formula (the slots as $0, #0, ...)."""
+    return "".join(item.text for item in formula[0])
+
+
+class TestLocalNames(unittest.TestCase):
+    def prog(self):
+        return program(println("    bipush 10\n    invokestatic Test.sum(int) int")
+                       + "\n    return", SUM_NAMES)
+
+    def test_sum(self):
+        _, out, _ = run(self.prog())
+        self.assertEqual(out, "55\n")
+
+    def test_working_area_shows_names(self):
+        _, _, events = run(self.prog())
+        by_text = {}
+        for ev in events:
+            by_text.setdefault(ev.insn.text, ev)
+        ev = by_text["istore s"]
+        self.assertIn("local variable s, i.e. in the cell LV+1", ev.description)
+        self.assertEqual(texts(ev.formula), "s  (LV+1, cell 5) := $0")
+        ev = by_text["iload n"]
+        self.assertIn("local variable n, i.e. of the cell LV+0", ev.description)
+        self.assertEqual(texts(ev.formula), "n  (LV+0, cell 4) = $0")
+        ev = by_text["iinc n -1"]
+        self.assertEqual(texts(ev.formula), "n := $0 - 1 = #0")
+        call = next(ev for ev in events if ev.insn.op == "invokestatic")
+        self.assertIn("other local variables (s)", call.notes[-1][0])
+
+    def test_numbers_get_names_too(self):
+        # "iload 1" in a method with .locals: the variable is shown with its name
+        prog = program(println("    bipush 3\n    invokestatic Test.sum(int) int")
+                       + "\n    return", SUM_NAMES.replace("iload s\n    ireturn",
+                                                          "iload 1\n    ireturn"))
+        _, out, events = run(prog)
+        self.assertEqual(out, "6\n")
+        ev = next(ev for ev in events if ev.insn.text == "iload 1")
+        self.assertEqual(texts(ev.formula), "s  (LV+1, cell 5) = $0")
+
+    def test_uninitialized_named_local(self):
+        prog = program(println("    bipush 3\n    invokestatic Test.sum(int) int")
+                       + "\n    return", SUM_NAMES.replace("    istore s\n", "    pop\n"))
+        m, _, events = run(prog)
+        self.assertEqual(m.state, "error")
+        self.assertIn("Local variable s is read before", events[-1].error)
+
+
 class TestErrors(unittest.TestCase):
     def test_stack_limit(self):
         m, _, events = run(program(println("    iconst_1") + "\n    return", stack=1))

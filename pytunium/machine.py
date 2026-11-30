@@ -4,7 +4,8 @@ The simulated Java virtual machine.
 The memory model follows Chapter 12 of the lecture notes: there is one stack,
 the register SP points to its top cell and the register LV points to the first
 argument of the method that is currently executed.  A stack frame looks like
-this (L is the number of local variables given by ".limit locals"):
+this (L is the number of local variables given by ".limit locals" or by the
+names of ".locals"):
 
     LV+L+2 ...           the operand stack of the method
     LV+L+1               the value of LV of the calling method (saved LV)
@@ -424,10 +425,24 @@ class Machine:
         f = self.frame
         if k >= f.n_locals:
             raise MachineError("Local variable %d does not exist: the frame of %s has "
-                               "only %s (.limit locals %d)."
+                               "only %s (%s)."
                                % (k, f.method.name, _plural(f.n_locals, "local variable"),
-                                  f.method.max_locals) + VERIFY)
+                                  f.method.locals_directive) + VERIFY)
         return f.lv + k
+
+    def _var(self, k):
+        """Local variable k of the current method, for descriptions: its
+        name if it has one (".locals"), otherwise its number."""
+        name = self.method.local_name(k)
+        return "local variable %s" % (k if name is None else name)
+
+    def _var_terms(self, k, addr):
+        """Local variable k (in the cell addr) in a formula: "LV+1  (cell 5)",
+        or "s  (LV+1, cell 5)" if it has the name s."""
+        name = self.method.local_name(k)
+        if name is None:
+            return [T("LV+%d" % k, "label"), T("  (cell %d)" % addr, "dim")]
+        return [T(name, "label"), T("  (LV+%d, cell %d)" % (k, addr), "dim")]
 
     def _jump(self, label):
         self._next_pc = self.method.labels[label]
@@ -514,14 +529,16 @@ class Machine:
     def _op_iinc(self, insn):
         k, c = insn.args
         addr = self._local(k)
-        self._describe("Adds the constant %d to local variable %d, i.e. to the cell "
-                       "LV+%d = %d.  The stack is not changed." % (c, k, k, addr))
+        self._describe("Adds the constant %d to %s, i.e. to the cell "
+                       "LV+%d = %d.  The stack is not changed." % (c, self._var(k), k, addr))
         v = self._copy(addr)
         self._check_local(v, k, True)
         r = int32(v + c)
         self._write(addr, r, "#0")
-        self._formula([T("LV+%d" % k, "label"), T(" := "), S("$0"),
-                       T(" + %d = " % c if c >= 0 else " - %d = " % -c, "op"), S("#0")])
+        name = self.method.local_name(k)
+        self._formula([T("LV+%d" % k if name is None else name, "label"), T(" := "),
+                       S("$0"), T(" + %d = " % c if c >= 0 else " - %d = " % -c, "op"),
+                       S("#0")])
 
     # -- constants ----------------------------------------------------------------
 
@@ -557,34 +574,34 @@ class Machine:
     # -- local variables ------------------------------------------------------------
 
     def _check_local(self, v, k, want_int):
+        var = self._var(k)
         if v is UNINIT:
-            raise MachineError("Local variable %d is read before a value has been "
-                               "stored in it." % k + VERIFY)
+            raise MachineError("%s is read before a value has been stored in it."
+                               % (var[0].upper() + var[1:]) + VERIFY)
         if want_int and not is_int(v):
-            raise MachineError("'%s' expects an int in local variable %d, but it "
+            raise MachineError("'%s' expects an int in %s, but it "
                                "contains %s (use aload for references)."
-                               % (self._ev.insn.text, k, type_name(v)) + VERIFY)
+                               % (self._ev.insn.text, var, type_name(v)) + VERIFY)
         if not want_int and is_int(v):
-            raise MachineError("'%s' expects a reference in local variable %d, but it "
+            raise MachineError("'%s' expects a reference in %s, but it "
                                "contains %s (use iload for ints)."
-                               % (self._ev.insn.text, k, type_name(v)) + VERIFY)
+                               % (self._ev.insn.text, var, type_name(v)) + VERIFY)
 
     def _load(self, insn, want_int):
         k = insn.args[0]
         addr = self._local(k)
-        self._describe("Pushes a copy of local variable %d, i.e. of the cell "
-                       "LV+%d = %d, onto the stack." % (k, k, addr))
+        self._describe("Pushes a copy of %s, i.e. of the cell "
+                       "LV+%d = %d, onto the stack." % (self._var(k), k, addr))
         v = self._copy(addr)
         self._check_local(v, k, want_int)
         self._push(v, "$0")
-        self._formula([T("LV+%d" % k, "label"), T("  (cell %d)" % addr, "dim"),
-                       T(" = "), S("$0")])
+        self._formula(self._var_terms(k, addr) + [T(" = "), S("$0")])
 
     def _store(self, insn, want_int):
         k = insn.args[0]
         addr = self._local(k)
-        self._describe("Pops the value on top of the stack and stores it in local "
-                       "variable %d, i.e. in the cell LV+%d = %d." % (k, k, addr))
+        self._describe("Pops the value on top of the stack and stores it in %s, "
+                       "i.e. in the cell LV+%d = %d." % (self._var(k), k, addr))
         (v,) = self._take(1)
         if want_int and not is_int(v):
             raise MachineError("'%s' expects an int on top of the stack, but found %s "
@@ -595,8 +612,7 @@ class Machine:
                                "%s (use istore for ints)." % (insn.text, type_name(v))
                                + VERIFY)
         self._write(addr, v, "$0")
-        self._formula([T("LV+%d" % k, "label"), T("  (cell %d)" % addr, "dim"),
-                       T(" := "), S("$0")])
+        self._formula(self._var_terms(k, addr) + [T(" := "), S("$0")])
 
     def _op_iload(self, insn):
         self._load(insn, True)
@@ -762,9 +778,11 @@ class Machine:
             lv, "The arguments are now LV+0 … LV+%d." % (n - 1) if n > 1 else
             "The argument is now LV+0." if n == 1 else ""))
         if n_locals > n:
-            self._note("%s reserved for the other local variables (.limit locals %d)."
+            self._note("%s reserved for the other local variables (%s)."
                        % ("1 cell is" if n_locals - n == 1 else
-                          "%d cells are" % (n_locals - n), m.max_locals))
+                          "%d cells are" % (n_locals - n),
+                          ", ".join(m.local_names[n:]) if m.names_given
+                          else ".limit locals %d" % m.max_locals))
 
     def _return(self, insn, kind):
         f = self.frame

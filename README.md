@@ -102,7 +102,8 @@ A breakpoint, a warning or an error stops both earlier, and so does Stop.
 As in Chapter 12, there is a single stack.  A method call does not copy its
 arguments: the arguments on top of the caller's operand stack become the first
 local variables of the new frame, and `LV` points to the first of them.  A
-frame with `L` local variables (`.limit locals L`) looks like this:
+frame with `L` local variables (`.limit locals L`, or `L` names after
+`.locals`) looks like this:
 
     LV+L+2 …          operand stack of the method
     LV+L+1            saved LV: the value of LV in the calling method
@@ -115,6 +116,44 @@ puts the result where the arguments were, and restores `LV` from the saved
 value.  Cells above `SP` keep their old values (shown faintly), since `pop`
 only decrements `SP`.
 
+## Names of local variables
+
+As in pytunia, a method can give its local variables names: instead of
+`.limit locals 2`, it lists the names with `.locals`, and the instructions
+use the names instead of the numbers.
+
+    .method public static sum(int) int
+        .locals n, s            ; instead of .limit locals 2
+        .limit stack  2
+        ldc    0
+        istore s                ; s = 0;
+    loop:
+        iload  n
+        ifeq   finish           ; if (n == 0) goto finish;
+        iload  s
+        iload  n
+        iadd
+        istore s                ; s = s + n;
+        iinc   n -1             ; n = n - 1;
+        goto   loop
+    finish:
+        iload  s
+        ireturn                 ; return s;
+    .end method
+
+The names stand for the local variables 0, 1, 2, … in the order of the list,
+so the parameters come first: here `n` is the parameter (`LV+0`) and `s` is
+`LV+1`.  In `main`, the first name is the one of the array of arguments, e.g.
+`.locals args, i`.  Names can be used in `iload`, `istore`, `aload`, `astore`
+and `iinc`; the numbers can still be used, also together with the names.  A
+method has either `.locals` or `.limit locals`, not both.
+
+The stack shows the names next to the cells (`LV+1 s`), and the working area
+uses them, e.g. `s  (LV+1, cell 5) := 55` for `istore s`.  The names are
+shown for instructions that use numbers, too, if the method declares names.
+
+The syntax check needs a version of pytunia that knows `.locals`.
+
 ## What is simulated
 
 * int arithmetic with the semantics of Java: overflow wraps around, `idiv`
@@ -122,7 +161,8 @@ only decrements `SP`.
   shifts use the lowest 5 bits of the shift distance:
   `iadd isub imul idiv irem ineg iand ior ixor ishl ishr iushr iinc`
 * constants and the stack: `iconst_<n> bipush sipush ldc aconst_null dup pop swap nop`
-* local variables: `iload istore aload astore` (also `iload_<n>` etc.)
+* local variables: `iload istore aload astore` (also `iload_<n>` etc.), with
+  numbers or with names (see [Names of local variables](#names-of-local-variables))
 * jumps: `goto if<cond> if_icmp<cond> if_acmpeq if_acmpne ifnull ifnonnull`
 * static methods of the same class: `invokestatic ireturn areturn return`
 * printing: `getstatic java.lang.System.out java.io.PrintStream` (or `err`) and
