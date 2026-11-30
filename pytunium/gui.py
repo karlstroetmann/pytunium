@@ -177,9 +177,13 @@ class App:
         self.event = None           # the last Event
         self.anim = None            # the running Animation
         self.playing = False
-        self.mode = None            # "play", or "over" while Step Over runs a call
-        self.over_depth = None      # number of frames when Step Over started
-        self.over_start = None      # number of steps when Step Over started
+        # mode is "play", or "call" while Step Over or Step Out runs until the
+        # frame above call_depth frames returns
+        self.mode = None
+        self.call_depth = None      # number of frames after that return
+        self.call_start = None      # number of steps when the button was pressed
+        self.call_button = None     # "Step Over" or "Step Out"
+        self.call_status = None     # what the status line shows meanwhile
         self.play_job = None
         self.breakpoints = set()
         self.view_base = 0          # the lowest address that is visible
@@ -243,9 +247,12 @@ class App:
         self.b_step = ttk.Button(bar, text="→  Step", command=self.step, takefocus=0)
         self.b_over = ttk.Button(bar, text="↷  Step Over", command=self.step_over,
                                  takefocus=0)
+        self.b_out = ttk.Button(bar, text="↑  Step Out", command=self.step_out,
+                                takefocus=0)
         self.b_stop = ttk.Button(bar, text="■  Stop", command=self.stop, takefocus=0)
         self.b_reset = ttk.Button(bar, text="↺  Reset", command=self.reset, takefocus=0)
-        for b in (self.b_play, self.b_step, self.b_over, self.b_stop, self.b_reset):
+        for b in (self.b_play, self.b_step, self.b_over, self.b_out, self.b_stop,
+                  self.b_reset):
             b.pack(side="left", padx=(0, 6))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
         ttk.Label(bar, text="Speed").pack(side="left")
@@ -336,6 +343,7 @@ class App:
         r.bind("<Right>", lambda e: self.step())
         r.bind("<Shift-space>", lambda e: self.step_over())
         r.bind("<Shift-Right>", lambda e: self.step_over())
+        r.bind("<Up>", lambda e: self.step_out())
         r.bind("<Return>", lambda e: self.stop() if self.playing else self.play())
         r.bind("<Escape>", lambda e: self.stop())
         r.bind("<%s-r>" % mod, lambda e: self.reset())
@@ -392,8 +400,9 @@ class App:
             if not result.checked_by_pytunia:
                 self.message("pytunia is not installed, so the syntax has not been checked "
                              "by the assembler (pip install pytunia).", "info")
-            self.message("Space = Step, Shift+Space = Step Over, Return = Play/Stop.  "
-                         "Click a line number to set a breakpoint.", "info")
+            self.message("Space = Step, Shift+Space = Step Over, ↑ = Step Out, "
+                         "Return = Play/Stop.  Click a line number to set a breakpoint.",
+                         "info")
         self.view_base = 0
         self._auto_view(None)
         self._highlight_lines()
@@ -517,6 +526,8 @@ class App:
         self.b_play.state(["!disabled"] if running and not self.playing else ["disabled"])
         self.b_step.state(["!disabled"] if running else ["disabled"])
         self.b_over.state(["!disabled"] if running else ["disabled"])
+        # main has no caller to return to
+        self.b_out.state(["!disabled"] if running and len(m.frames) > 1 else ["disabled"])
         self.b_stop.state(["!disabled"] if self.playing else ["disabled"])
         self.b_reset.state(["!disabled"] if self.path else ["disabled"])
         if m is None:
@@ -524,7 +535,7 @@ class App:
         else:
             line = m.current_line()
             where = ("%s · line %d" % (m.method.name, line)) if line else ""
-            playing = "executing the call" if self.mode == "over" else "playing"
+            playing = self.call_status if self.mode == "call" else "playing"
             state = {"running": playing if self.playing else "ready",
                      "finished": "finished", "error": "stopped by an error"}[m.state]
             status = "   ".join(s for s in (where, "step %d" % m.steps, state) if s)
@@ -574,22 +585,43 @@ class App:
         if insn is None or insn.op != "invokestatic" or not insn.supported:
             self._step(None)
             return
-        self.mode = "over"
-        self.over_depth = len(m.frames)
-        self.over_start = m.steps
+        self._start_call("Step Over", len(m.frames),
+                         "executing the call of %s" % insn.args[0].name)
+        self._step(self._after_play_step)       # the call, animated
+
+    def step_out(self):
+        """Executes the rest of the current method: the simulation stops in
+        the calling method, after the call (or earlier at a breakpoint, a
+        warning or an error).  The return is animated."""
+        if self.playing:
+            self.stop()
+        if self.anim is not None and not self.anim.done:
+            self.anim.finish()
+        m = self.machine
+        if m is None or m.state != "running" or len(m.frames) < 2:
+            return                              # main has no caller
+        self._start_call("Step Out", len(m.frames) - 1, "finishing %s" % m.method.name)
+        self._play_tick()
+
+    def _start_call(self, button, depth, status):
+        m = self.machine
+        self.mode = "call"
+        self.call_button = button
+        self.call_depth = depth
+        self.call_start = m.steps
+        self.call_status = status
         self.playing = True
         self._update_controls()
-        self._step(self._after_play_step)       # the call, animated
 
     def _at_end_of_call(self):
         """True if the next instruction returns from the call that Step Over
-        executes."""
+        or Step Out executes."""
         m = self.machine
         insn = m.current_instruction()
-        return (len(m.frames) == self.over_depth + 1 and insn is not None
+        return (len(m.frames) == self.call_depth + 1 and insn is not None
                 and insn.op in RETURNS)
 
-    def _end_over(self, ev):
+    def _end_call(self, ev):
         self.stop()
 
     def play(self):
@@ -618,10 +650,12 @@ class App:
         if m is None or m.state != "running":
             return
         ev = m.step()
-        if (self.mode == "over" and ev.insn is not None and ev.insn.op in RETURNS
-                and not ev.error and len(m.frames) == self.over_depth):
-            ev.notes.append(("Step Over has executed the call completely: %d instructions."
-                             % (m.steps - self.over_start), "note"))
+        if (self.mode == "call" and ev.insn is not None and ev.insn.op in RETURNS
+                and not ev.error and len(m.frames) == self.call_depth):
+            what = ("the call completely" if self.call_button == "Step Over" else
+                    "the rest of %s" % ev.method.name)
+            ev.notes.append(("%s has executed %s: %d instructions."
+                             % (self.call_button, what, m.steps - self.call_start), "note"))
         self.event = ev
         self._auto_view(ev)
         duration = self._duration()
@@ -649,9 +683,9 @@ class App:
         if self.machine is None or self.machine.state != "running":
             self.stop()
             return
-        if self.mode == "over":
+        if self.mode == "call":
             if self._at_end_of_call():
-                self._step(self._end_over)      # the return, animated
+                self._step(self._end_call)      # the return, animated
             else:
                 self._turbo()                   # the body of the method
         elif self._duration() == 0:
@@ -683,7 +717,7 @@ class App:
         stop = False
         ev = None
         while m.state == "running":
-            if self.mode == "over" and self._at_end_of_call():
+            if self.mode == "call" and self._at_end_of_call():
                 break                           # _play_tick animates the return
             ev = m.step()
             self._report(ev)
