@@ -152,7 +152,8 @@ The stack shows the names next to the cells (`LV+1 s`), and the working area
 uses them, e.g. `s  (LV+1, cell 5) := 55` for `istore s`.  The names are
 shown for instructions that use numbers, too, if the method declares names.
 
-The syntax check needs a version of pytunia that knows `.locals`.
+The syntax check needs pytunia 0.7 or newer, the first version that knows
+`.locals`; `pip install --upgrade pytunium` installs it.
 
 ## What is simulated
 

@@ -9,7 +9,7 @@ description = "A simulator for programs written in the JVM assembler language of
 readme = "README.md"
 # pytunia, which checks the syntax of the programs, needs Python 3.12
 requires-python = ">=3.12"
-dependencies = ["pytunia>=0.5"]
+dependencies = ["pytunia>=0.7"]  # 0.7: names of local variables (.locals)
 license = "BSD-3-Clause"
 license-files = ["LICENSE.txt"]
 authors = [{name = "Karl Stroetmann"}]
