@@ -2,13 +2,18 @@
 The user interface of pytunium, written with Tkinter.
 
     +----------------------------------------------------------------------+
-    | Play  Step  Stop  Reset |  Speed ---o---  |  Open…            status |
+    | Play  Step  Stop  Reset |  Speed ---o---  |  Keys F1          status |
     +----------------------+-----------------------------------------------+
-    | program              |  stack                |  working area         |
+    | Program  Open… Save  |  stack                |  working area         |
+    | (editor)             |                       |                       |
     |                      |                       |                       |
     +----------------------+-----------------------------------------------+
     | output                                                               |
     +----------------------------------------------------------------------+
+
+The program can be edited (editor.py).  As soon as its text differs from the
+text that was assembled, the simulation pauses until Reset assembles the
+program again.
 
 The stack and the working area are drawn on one canvas, so that values can move
 between them.  Every step of the machine is animated in three phases:
@@ -27,18 +32,32 @@ from tkinter import font as tkfont
 from types import SimpleNamespace
 
 from . import __version__
+from .editor import Editor
+from .keys import key_table
 from .loader import load_program
 from .machine import Machine
-from .program import ALL_INSTRUCTIONS
 from .values import UNINIT, Ref, ReturnAddress, SavedLV, show
 
 # milliseconds per instruction for the speeds 1 .. 10 (10: no animation)
 SPEED_MS = {1: 2600, 2: 1900, 3: 1400, 4: 1000, 5: 750, 6: 520, 7: 350,
             8: 220, 9: 120, 10: 0}
 
-GUTTER = 7                  # width of the gutter of the source: "● 1234  "
 STALE_SHOWN = 2             # number of cells above SP that are drawn
 RETURNS = ("ireturn", "areturn", "return")
+EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples")
+
+# the program that New (Ctrl+N) begins with; the cursor is put into line 7
+TEMPLATE = """\
+.class public Program
+.super java.lang.Object
+
+.method public static main(java.lang.String[]) void
+    .limit locals 1
+    .limit stack  2
+    
+    return
+.end method
+"""
 
 C = dict(
     bg="#ffffff", src_bg="#fbfaf6", text="#1d1d1f", dim="#8a8a8e",
@@ -52,11 +71,17 @@ C = dict(
     error="#cf222e", output="#5b2a86",
     insn="#1f4fa3", directive="#2e7d32", comment="#8a8a8e", string="#a31515",
     labeltxt="#b35900", current="#ffe98a", previous="#e2ebfa", errline="#ffd6d6",
-    bp="#d62828",
+    bp="#d62828", found="#fcd9a8",
 )
 
 ROLE_FILL = {"arg": C["arg"], "local": C["local"], "return": C["link"],
              "savedlv": C["link"], "operand": C["operand"]}
+
+
+def _call(func, result=None):
+    """Calls func and returns result (for key bindings)."""
+    func()
+    return result
 
 
 def _ease(t):
@@ -68,45 +93,6 @@ def _local_label(method, k):
     method names it s (.locals)."""
     name = method.local_name(k)
     return "LV+%d" % k if name is None else "LV+%d %s" % (k, name)
-
-
-def _highlight_spans(line):
-    """The spans (start, end, tag) for the syntax highlighting of a line."""
-    spans, words = [], []
-    i, n = 0, len(line)
-    while i < n:
-        c = line[i]
-        if c in " \t\r\f":
-            i += 1
-        elif c == ";":
-            spans.append((i, n, "comment"))
-            break
-        elif c == '"':
-            j = i + 1
-            while j < n and line[j] != '"':
-                j += 2 if line[j] == "\\" else 1
-            j = min(j + 1, n)
-            spans.append((i, j, "string"))
-            words.append((i, j, '"'))
-            i = j
-        elif c in ":=":
-            words.append((i, i + 1, c))
-            i += 1
-        else:
-            j = i
-            while j < n and line[j] not in " \t\r\f:=":
-                j += 1
-            words.append((i, j, line[i:j]))
-            i = j
-    if words:
-        s, e, w = words[0]
-        if w.startswith("."):
-            spans.append((s, e, "directive"))
-        elif len(words) > 1 and words[1][2] == ":":
-            spans.append((s, words[1][1], "labeltxt"))
-        elif w in ALL_INSTRUCTIONS:
-            spans.append((s, e, "insn"))
-    return spans
 
 
 class Animation:
@@ -192,12 +178,17 @@ class App:
         self.call_button = None     # "Step Over" or "Step Out"
         self.call_status = None     # what the status line shows meanwhile
         self.play_job = None
-        self.breakpoints = set()
         self.view_base = 0          # the lowest address that is visible
         self.load_errors = []
         self.geom = None
         self.slots = {}
         self._token_count = 0
+        self.saved_text = None      # the text of the file when it was read or saved
+        self.assembled_text = None  # the text that the program was assembled from
+        self.stale = False          # the text has been edited since it was assembled
+        self.help_window = None
+        self._message_job = None
+        self.aqua = root.tk.call("tk", "windowingsystem") == "aqua"
 
         root.title("pytunium")
         root.geometry("1440x880")
@@ -272,7 +263,7 @@ class App:
         self.l_speed = ttk.Label(bar, width=16, style="Status.TLabel")
         self.l_speed.pack(side="left")
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
-        ttk.Button(bar, text="Open…", command=self.open_dialog,
+        ttk.Button(bar, text="Keys  F1", command=self.show_keys,
                    takefocus=0).pack(side="left")
         self.l_status = ttk.Label(bar, anchor="e", style="Status.TLabel")
         self.l_status.pack(side="right", fill="x", expand=True)
@@ -283,38 +274,30 @@ class App:
         hpane = ttk.PanedWindow(vpane, orient="horizontal")
 
         src = ttk.Frame(hpane)
-        self.l_program = ttk.Label(src, text="Program", style="Head.TLabel",
+        head = ttk.Frame(src)
+        head.pack(side="top", fill="x")
+        self.l_program = ttk.Label(head, text="Program", style="Head.TLabel",
                                    padding=(8, 6, 0, 4))
-        self.l_program.pack(side="top", anchor="w")
-        frame = ttk.Frame(src)
-        frame.pack(side="top", fill="both", expand=True)
-        self.text = tk.Text(frame, wrap="none", font=self.f_code, bg=C["src_bg"],
-                            fg=C["text"], cursor="arrow", borderwidth=0,
-                            highlightthickness=0, padx=6, pady=6, width=48,
-                            spacing1=1, spacing3=1, insertwidth=0,
-                            selectbackground="#cfe0f7", inactiveselectbackground="#cfe0f7")
-        ys = ttk.Scrollbar(frame, orient="vertical", command=self.text.yview)
-        xs = ttk.Scrollbar(frame, orient="horizontal", command=self.text.xview)
-        self.text.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
-        self.text.grid(row=0, column=0, sticky="nsew")
-        ys.grid(row=0, column=1, sticky="ns")
-        xs.grid(row=1, column=0, sticky="ew")
-        frame.rowconfigure(0, weight=1)
-        frame.columnconfigure(0, weight=1)
-        for tag in ("directive", "comment", "string", "insn", "labeltxt"):
-            self.text.tag_configure(tag, foreground=C[tag])
-        self.text.tag_configure("gutter", foreground=C["faint"])
-        self.text.tag_configure("bp", foreground=C["bp"])
-        self.text.tag_configure("errline", background=C["errline"])
-        self.text.tag_configure("previous", background=C["previous"])
-        self.text.tag_configure("current", background=C["current"])
-        self.text.tag_raise("current")
-        self.text.tag_raise("sel")
-        self.text.bind("<Button-1>", self._on_source_click)
-        self.text.configure(state="disabled")
+        self.l_program.pack(side="left")
+        # the buttons for the file are next to its name, so that the status
+        # line in the toolbar keeps its room
+        ttk.Button(head, text="Save", command=self.save,
+                   takefocus=0).pack(side="right", padx=(0, 6), pady=(4, 2))
+        ttk.Button(head, text="Open…", command=self.open_dialog,
+                   takefocus=0).pack(side="right", padx=(0, 6), pady=(4, 2))
+        self.l_edit = ttk.Label(head, style="Status.TLabel", padding=(8, 6, 8, 4),
+                                anchor="e")
+        self.l_edit.pack(side="right", fill="x", expand=True)
+        self.editor = Editor(src, font=self.f_code, colors=C, on_change=self._on_edit,
+                             on_escape=self._leave_editor, on_focus=self._editor_focus,
+                             on_message=self._editor_message)
+        self.editor.pack(side="top", fill="both", expand=True)
+        self.text = self.editor.text
 
         self.canvas = tk.Canvas(hpane, bg=C["bg"], highlightthickness=0)
         self.canvas.bind("<Configure>", lambda e: self._on_resize())
+        # a click on the stack gives the keys back to the simulation
+        self.canvas.bind("<Button-1>", lambda e: self.canvas.focus_set())
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Button-4>", lambda e: self._scroll(1))
         self.canvas.bind("<Button-5>", lambda e: self._scroll(-1))
@@ -345,24 +328,175 @@ class App:
 
     def _bind_keys(self):
         r = self.root
-        mod = "Command" if sys.platform == "darwin" else "Control"
-        r.bind("<space>", lambda e: self.step())
-        r.bind("<Right>", lambda e: self.step())
-        r.bind("<Shift-space>", lambda e: self.step_over())
-        r.bind("<Shift-Right>", lambda e: self.step_over())
-        r.bind("<Up>", lambda e: self.step_out())
-        r.bind("<Return>", lambda e: self.stop() if self.playing else self.play())
+        mod = "Command" if self.aqua else "Control"
+        # these keys also edit text, so they control the simulation only if
+        # no text field has the focus
+        for seq, func in (("<space>", self.step), ("<Right>", self.step),
+                          ("<Shift-space>", self.step_over), ("<Shift-Right>", self.step_over),
+                          ("<Up>", self.step_out), ("<Return>", self.play_or_stop)):
+            r.bind(seq, lambda e, f=func: None if self._typing() else f())
         r.bind("<Escape>", lambda e: self.stop())
-        r.bind("<%s-r>" % mod, lambda e: self.reset())
-        r.bind("<%s-o>" % mod, lambda e: self.open_dialog())
-        for key in ("plus", "equal"):
-            r.bind("<%s-%s>" % (mod, key), lambda e: self.zoom(1))
-        r.bind("<%s-minus>" % mod, lambda e: self.zoom(-1))
-        r.bind("<%s-0>" % mod, lambda e: self.zoom(0))
+        # these keys work everywhere; they are bound to the editor, too, so
+        # that they win over the Emacs keys of Tk's text widget (Ctrl+O)
+        keys = [("<F5>", self.play_or_stop), ("<F6>", self.step), ("<F7>", self.step_over),
+                ("<F8>", self.step_out), ("<F1>", self.show_keys),
+                ("<%s-r>" % mod, self.reset), ("<%s-o>" % mod, self.open_dialog),
+                ("<%s-s>" % mod, self.save), ("<%s-S>" % mod, self.save_as),
+                ("<%s-n>" % mod, self.new_file),
+                ("<%s-plus>" % mod, lambda: self.zoom(1)),
+                ("<%s-equal>" % mod, lambda: self.zoom(1)),
+                ("<%s-minus>" % mod, lambda: self.zoom(-1)),
+                ("<%s-0>" % mod, lambda: self.zoom(0))]
+        if not self.aqua:
+            keys.append(("<Control-q>", self.quit))      # macOS: ⌘Q, see run()
+        for seq, func in keys:
+            r.bind(seq, lambda e, f=func: _call(f))
+            self.text.bind(seq, lambda e, f=func: _call(f, "break"))
 
-    # -- loading ------------------------------------------------------------------
+    def _typing(self):
+        """True if the keys go to the editor or to a text field."""
+        try:
+            w = self.root.focus_get()
+        except (KeyError, tk.TclError):
+            return False
+        return w is not None and (w is self.text or w.winfo_class() in ("Entry", "TEntry"))
+
+    def play_or_stop(self):
+        if self.playing:
+            self.stop()
+        else:
+            self.play()
+
+    def show_keys(self):
+        """F1: shows the list of all keys in a window of its own; F1 or Esc
+        closes it again."""
+        w = self.help_window
+        if w is not None and w.winfo_exists():
+            self._close_keys()
+            return
+        try:
+            self._focus_before = self.root.focus_get()
+        except (KeyError, tk.TclError):
+            self._focus_before = None
+        self.help_window = w = tk.Toplevel(self.root)
+        w.title("pytunium — Keys")
+        w.transient(self.root)
+        if self.aqua:
+            try:
+                w.tk.call("::tk::unsupported::MacWindowStyle", "appearance", w, "aqua")
+            except tk.TclError:
+                pass
+        table = key_table(self.aqua)
+        key_w = max(self.f_ui_b.measure(k) for _, rows in table for k, _ in rows)
+        tab = key_w + 3 * self.f_ui.measure("0")
+        width_px = tab + 62 * self.f_ui.measure("0")
+        text = tk.Text(w, wrap="word", font=self.f_ui, bg=C["src_bg"], fg=C["text"],
+                       borderwidth=0, highlightthickness=0, padx=18, pady=12,
+                       tabs=(tab,), spacing1=2, spacing3=2, cursor="arrow",
+                       width=width_px // self.f_ui.measure("0") + 4, height=36)
+        ys = ttk.Scrollbar(w, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=ys.set)
+        ys.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.tag_configure("intro", foreground=C["dim"], lmargin1=0, lmargin2=0)
+        text.tag_configure("head", font=self.f_ui_b, foreground=C["insn"], spacing1=14)
+        text.tag_configure("row", lmargin1=0, lmargin2=tab)
+        text.tag_configure("key", font=self.f_ui_b)
+        text.insert("end", "The program in the left column can be edited: click into it.  "
+                           "While it is being edited (blue frame), the keys edit the "
+                           "program; Esc or a click on the stack gives the keys back to "
+                           "the simulation.  After a change, Reset assembles the program "
+                           "and starts the simulation again.\n", "intro")
+        for section, rows in table:
+            text.insert("end", section + "\n", "head")
+            for keys, effect in rows:
+                text.insert("end", keys, ("row", "key"), "\t" + effect + "\n", "row")
+        text.configure(state="disabled")
+        for seq in ("<Escape>", "<F1>", "<Return>"):
+            w.bind(seq, lambda e: self._close_keys())
+        w.protocol("WM_DELETE_WINDOW", self._close_keys)
+        w.update_idletasks()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w.winfo_reqwidth()) // 2)
+        y = self.root.winfo_rooty() + 40
+        w.geometry("+%d+%d" % (x, y))
+        w.focus_set()
+
+    def _close_keys(self):
+        if self.help_window is not None:
+            self.help_window.destroy()
+            self.help_window = None
+        w = getattr(self, "_focus_before", None)
+        (w if w is not None and w.winfo_exists() else self.root).focus_set()
+
+    # -- the editor -----------------------------------------------------------------
+
+    def _on_edit(self):
+        """Called by the editor after every change of the text."""
+        stale = self.editor.get_text() != self.assembled_text
+        if stale != self.stale:
+            if stale:
+                # the simulation pauses until Reset assembles the new text
+                if self.anim is not None and not self.anim.done:
+                    self.anim.finish()
+                self.stop()
+            self.stale = stale
+            self._highlight_lines()
+            self.render(self.event, "done")
+        self._update_title()
+        self._update_controls()
+
+    def _leave_editor(self):
+        """Esc in the editor: the keys control the simulation again."""
+        self.canvas.focus_set()
+
+    def _editor_focus(self, focused):
+        if self._message_job is None:
+            self.l_edit.configure(text="editing  ·  Esc: keys for the simulation"
+                                  if focused else "")
+
+    def _editor_message(self, text):
+        """Shows a message of the editor (e.g. what a completed instruction
+        does) above the program for a few seconds."""
+        if self._message_job is not None:
+            self.root.after_cancel(self._message_job)
+        self.l_edit.configure(text=text)
+        self._message_job = self.root.after(6000, self._end_message)
+
+    def _end_message(self):
+        self._message_job = None
+        self._editor_focus(self._typing())
+
+    def _name(self):
+        return os.path.basename(self.path) if self.path else "untitled"
+
+    def _update_title(self):
+        modified = self.editor.get_text() != self.saved_text
+        self.root.title("pytunium — %s%s" % (self._name(), " (modified)" if modified else ""))
+        self.l_program.configure(text="Program   %s%s" % (self._name(),
+                                                          "  •" if modified else ""))
+        if self.aqua:
+            try:
+                self.root.wm_attributes("-modified", modified)
+            except tk.TclError:
+                pass
+
+    # -- files ----------------------------------------------------------------------
+
+    def _may_discard(self):
+        """Asks whether the changes should be saved.  False if the user
+        cancels."""
+        if self.editor.get_text() == self.saved_text:
+            return True
+        answer = messagebox.askyesnocancel(
+            "pytunium", "Do you want to save the changes to %s?" % self._name(),
+            parent=self.root)
+        if answer is None:
+            return False
+        return self.save() if answer else True
 
     def open_dialog(self):
+        if not self._may_discard():
+            return
         initial = os.path.dirname(self.path) if self.path else os.getcwd()
         path = filedialog.askopenfilename(
             parent=self.root, initialdir=initial, title="Open an assembler program",
@@ -370,7 +504,63 @@ class App:
         if path:
             self.load(path)
 
-    def load(self, path, keep_breakpoints=False):
+    def new_file(self):
+        if not self._may_discard():
+            return
+        self._halt()
+        self.path = None
+        self.saved_text = TEMPLATE
+        self.editor.set_text(TEMPLATE)
+        self._assemble()
+        self.editor.text.mark_set("insert", "7.end")
+        self.editor.focus_text()
+
+    def _is_example(self, path):
+        folder = os.path.normcase(os.path.dirname(os.path.abspath(path)))
+        return folder == os.path.normcase(EXAMPLES)
+
+    def save(self):
+        """Saves the program.  An example of the package is not overwritten:
+        it is saved under a new name."""
+        if self.path is None or self._is_example(self.path):
+            return self.save_as()
+        return self._write(self.path)
+
+    def save_as(self):
+        if self.path is None or self._is_example(self.path):
+            folder = os.getcwd()
+        else:
+            folder = os.path.dirname(os.path.abspath(self.path))
+        path = filedialog.asksaveasfilename(
+            parent=self.root, initialdir=folder,
+            initialfile=os.path.basename(self.path) if self.path else "Program.jas",
+            defaultextension=".jas", title="Save the program",
+            filetypes=[("Assembler programs", "*.jas *.j"), ("All files", "*")])
+        return self._write(path) if path else False
+
+    def _write(self, path):
+        text = self.editor.get_text()
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as e:
+            messagebox.showerror("pytunium", "Cannot save %s:\n%s" % (path, e),
+                                 parent=self.root)
+            return False
+        self.path = path
+        self.saved_text = text
+        self._update_title()
+        self._editor_message("saved as %s" % path)
+        return True
+
+    def quit(self):
+        if self._may_discard():
+            self._halt()
+            self.root.destroy()
+
+    # -- loading ------------------------------------------------------------------
+
+    def load(self, path):
         self._halt()
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
@@ -379,20 +569,27 @@ class App:
             messagebox.showerror("pytunium", "Cannot read %s:\n%s" % (path, e),
                                  parent=self.root)
             return
-        same_file = self.path is not None and os.path.abspath(path) == os.path.abspath(self.path)
         self.path = path
-        result = load_program(text, os.path.basename(path))
+        self.saved_text = text
+        self.editor.set_text(text)
+        self._assemble()
+        self.canvas.focus_set()
+
+    def _assemble(self):
+        """Assembles the program in the editor and starts the simulation
+        again.  Returns False if the program contains errors."""
+        self._halt()
+        text = self.editor.get_text()
+        result = load_program(text, os.path.basename(self.path) if self.path
+                              else "untitled.jas")
         self.program = result.program
         self.load_errors = result.errors
-        lines = text.splitlines()
-        if self.program is not None and keep_breakpoints and same_file:
-            self.breakpoints &= self.program.instruction_lines()
-        else:
-            self.breakpoints = set()
-        self.root.title("pytunium — %s" % os.path.basename(path))
-        self.l_program.configure(text="Program   %s" % os.path.basename(path))
+        self.assembled_text = text
+        self.stale = False
+        if self.program is not None:
+            self.editor.retain_breakpoints(self.program.instruction_lines())
+        self.editor.mark_error_lines({line for line, _ in result.errors if line})
         self._clear_output()
-        self._show_source(lines, {line for line, _ in result.errors if line})
         self.event = None
         if result.errors:
             self.machine = None
@@ -410,39 +607,41 @@ class App:
             self.message("Space = Step, Shift+Space = Step Over, ↑ = Step Out, "
                          "Return = Play/Stop.  Click a line number to set a breakpoint.",
                          "info")
+            self.message("Click into the program to edit it; Esc gives the keys back to the "
+                         "simulation, and Reset assembles the edited program.  "
+                         "F1 lists all keys.", "info")
         self.view_base = 0
         self._auto_view(None)
         self._highlight_lines()
         self.render(None, "done")
+        self._update_title()
         self._update_controls()
+        return not result.errors
 
-    def _show_source(self, lines, error_lines):
-        t = self.text
-        t.configure(state="normal")
-        t.delete("1.0", "end")
-        for i, line in enumerate(lines, start=1):
-            t.insert("end", "●" if i in self.breakpoints else " ", ("bp",))
-            t.insert("end", "%4d  " % i, ("gutter",))
-            start = t.index("end-1c")
-            t.insert("end", line + "\n", ("errline",) if i in error_lines else ())
-            for s, e, tag in _highlight_spans(line):
-                t.tag_add(tag, "%s+%dc" % (start, s), "%s+%dc" % (start, e))
-        t.configure(state="disabled")
+    def reset(self):
+        """Assembles the program as shown and starts the simulation again.  If
+        the program has not been edited, the file is read again first, so
+        that the changes made with another editor are simulated."""
+        text = self.editor.get_text()
+        if self.path and text == self.saved_text:
+            try:
+                with open(self.path, encoding="utf-8", errors="replace") as f:
+                    disk = f.read()
+            except OSError:
+                disk = text
+            if disk != text:
+                self.editor.replace_text(disk)
+                self.saved_text = disk
+        if self._assemble():
+            self.canvas.focus_set()     # Space steps again
+        else:
+            errors = sorted(line for line, _ in self.load_errors if line)
+            if errors:
+                self.editor.goto_line(errors[0])
 
-    def _on_source_click(self, e):
-        index = self.text.index("@%d,%d" % (e.x, e.y))
-        line, col = map(int, index.split("."))
-        if col >= GUTTER - 1 or self.program is None:
-            return None
-        if line not in self.program.instruction_lines():
-            return "break"
-        self.breakpoints ^= {line}
-        t = self.text
-        t.configure(state="normal")
-        t.delete("%d.0" % line, "%d.1" % line)
-        t.insert("%d.0" % line, "●" if line in self.breakpoints else " ", ("bp",))
-        t.configure(state="disabled")
-        return "break"
+    @property
+    def breakpoints(self):
+        return self.editor.bp_lines
 
     def _highlight_lines(self, executing=None):
         """Marks the next instruction (or the one being executed) and the one
@@ -450,8 +649,9 @@ class App:
         t = self.text
         t.tag_remove("current", "1.0", "end")
         t.tag_remove("previous", "1.0", "end")
+        self.editor.draw_gutter()
         m = self.machine
-        if m is None:
+        if m is None or self.stale:
             return
         if executing is not None:
             current = executing
@@ -529,15 +729,16 @@ class App:
 
     def _update_controls(self):
         m = self.machine
-        running = m is not None and m.state == "running"
+        running = m is not None and m.state == "running" and not self.stale
         self.b_play.state(["!disabled"] if running and not self.playing else ["disabled"])
         self.b_step.state(["!disabled"] if running else ["disabled"])
         self.b_over.state(["!disabled"] if running else ["disabled"])
         # main has no caller to return to
         self.b_out.state(["!disabled"] if running and len(m.frames) > 1 else ["disabled"])
         self.b_stop.state(["!disabled"] if self.playing else ["disabled"])
-        self.b_reset.state(["!disabled"] if self.path else ["disabled"])
-        if m is None:
+        if self.stale:
+            status = "edited  ·  Reset (%s) assembles it" % ("⌘R" if self.aqua else "Ctrl+R")
+        elif m is None:
             status = "the program contains errors" if self.load_errors else ""
         else:
             line = m.current_line()
@@ -558,10 +759,6 @@ class App:
         if self.anim is not None:
             self.anim.cancel()
             self.anim = None
-
-    def reset(self):
-        if self.path:
-            self.load(self.path, keep_breakpoints=True)
 
     def stop(self):
         self.playing = False
@@ -644,6 +841,7 @@ class App:
         self.font_size = self.base_font_size if delta == 0 else \
             max(9, min(32, self.font_size + delta))
         self._size_fonts()
+        self.editor.font_changed()
         if self.anim is not None:
             self.anim.finish()
         self.render(self.event, "done")
@@ -867,10 +1065,16 @@ class App:
         self.slots = {}
         self._draw_headers()
         if self.machine is None:
-            msg = ("The program contains errors.  They are listed in the output "
-                   "area below." if self.load_errors else "Open an assembler program.")
+            if self.stale:
+                msg, color = ("The program has been edited.  Press Reset to assemble it.",
+                              C["warn"])
+            elif self.load_errors:
+                msg, color = ("The program contains errors.  They are listed in the output "
+                              "area below and marked red in the program.", C["error"])
+            else:
+                msg, color = "Open an assembler program.", C["dim"]
             c.create_text(g.work_x, g.head, text=msg, anchor="nw", width=g.work_w,
-                          font=self.f_ui, fill=C["error"] if self.load_errors else C["dim"])
+                          font=self.f_ui, fill=color)
             return
         if ev is None:
             snap, hide = self.machine.snapshot(), set()
@@ -1103,7 +1307,10 @@ class App:
         c, g = self.canvas, self.geom
         m = self.machine
         y = g.bottom + g.lh * 0.9
-        if m.state == "finished":
+        if self.stale:
+            text, color = ("The program has been edited.  Reset assembles it and starts "
+                           "the simulation again.", C["warn"])
+        elif m.state == "finished":
             text, color = "The program has finished.  Press Reset to run it again.", C["true"]
         elif m.state == "error":
             text, color = "The simulation has stopped.  Press Reset to start again.", C["error"]
@@ -1139,6 +1346,9 @@ class App:
 def run(path, font_size=14, speed=5, note=None):
     root = tk.Tk()
     app = App(root, font_size=font_size, speed=speed)
+    root.protocol("WM_DELETE_WINDOW", app.quit)
+    if app.aqua:
+        root.createcommand("::tk::mac::Quit", app.quit)     # ⌘Q and the menu
     root.update_idletasks()
     app.load(path)
     if note:

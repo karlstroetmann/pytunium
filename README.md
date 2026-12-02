@@ -6,8 +6,9 @@ lecture *Formal Languages and Their Applications* (Chapter 12).
 
 The window has three columns:
 
-1. **Program**: the assembler program.  The next instruction is highlighted
-   in yellow, the instruction executed before in blue.
+1. **Program**: the assembler program, which can be edited (see
+   [Editing the program](#editing-the-program)).  The next instruction is
+   highlighted in yellow, the instruction executed before in blue.
 2. **Stack**: the stack of the JVM.  The cell that `SP` points to (the top of
    the stack) is orange, the cell that `LV` points to (the first argument of
    the current method) is blue.  Each frame is marked with the name of its
@@ -64,22 +65,27 @@ animation).
 
 ## Controls
 
-| Button / key              | Effect                                                   |
-|---------------------------|----------------------------------------------------------|
-| **Play** / Return         | runs the program, animated with the chosen speed         |
-| **Step** / Space, →       | executes one instruction                                 |
-| **Step Over** / ⇧Space, ⇧→ | like Step, but a method call is executed completely (see below) |
-| **Step Out** / ↑          | executes the rest of the current method (see below)      |
-| **Stop** / Return, Esc    | stops Play                                               |
-| **Reset** / ⌘R (Ctrl+R)   | reloads the file from disk and starts again              |
-| **Open…** / ⌘O (Ctrl+O)   | loads another program                                    |
-| Speed                     | 1 (slow) … 9 (fast), 10 = no animation                   |
-| click on a line number    | sets or removes a breakpoint (Play stops before it)      |
-| ⌘+ / ⌘− / ⌘0              | larger / smaller / normal font (useful for a projector)  |
-| mouse wheel on the stack  | scrolls the stack                                        |
+| Button / key                    | Effect                                                   |
+|---------------------------------|----------------------------------------------------------|
+| **Play** / Return, F5           | runs the program, animated with the chosen speed         |
+| **Step** / Space, →, F6         | executes one instruction                                 |
+| **Step Over** / ⇧Space, ⇧→, F7  | like Step, but a method call is executed completely (see below) |
+| **Step Out** / ↑, F8            | executes the rest of the current method (see below)      |
+| **Stop** / Return, Esc, F5      | stops Play                                               |
+| **Reset** / ⌘R (Ctrl+R)         | assembles the program as shown and starts again          |
+| **Keys** / F1                   | lists all keys                                           |
+| **Open…** / ⌘O (Ctrl+O)         | loads another program                                    |
+| **Save** / ⌘S (Ctrl+S)          | saves the program; ⌘⇧S (Ctrl+Shift+S) saves it under a new name |
+| ⌘N (Ctrl+N)                     | begins a new program                                     |
+| Speed                           | 1 (slow) … 9 (fast), 10 = no animation                   |
+| F9, click on a line number      | sets or removes a breakpoint (Play stops before it)      |
+| ⌘+ / ⌘− / ⌘0                    | larger / smaller / normal font (useful for a projector)  |
+| mouse wheel on the stack        | scrolls the stack                                        |
 
-Reset reads the file again, so you can edit the program in an editor and
-press Reset to simulate the new version.
+Space, the arrow keys and Return control the simulation only while the
+program is not being edited; F5 … F8 work always.  If the program has not been
+edited in pytunium, Reset reads the file again, so you can also edit the
+program in another editor and press Reset to simulate the new version.
 
 **Step Over** and **Step Out** are named after the buttons of the same names in
 debuggers.
@@ -96,6 +102,55 @@ debuggers.
   which has no caller, the button is disabled.
 
 A breakpoint, a warning or an error stops both earlier, and so does Stop.
+
+## Editing the program
+
+Click into the program to edit it: a blue frame shows that the keys now edit
+the program.  Esc, or a click on the stack, gives the keys back to the
+simulation.  As soon as the program differs from the version that was
+assembled, the simulation pauses (Undo back to that version continues it).
+Reset assembles the edited program and starts the simulation again; if the
+program contains errors, they are marked red and the cursor goes to the first
+of them.  The program is not saved by Reset: ⌘S (Ctrl+S) saves it, and
+pytunium asks before changes are lost.  The examples of the package are not
+overwritten: Save asks for a new name.
+
+**Completion.**  Ctrl+Tab completes the instruction before the cursor as far
+as possible: `invokes` becomes `invokestatic`, `if_ic` becomes `if_icmp`, and
+a list shows the six instructions that fit, with what they do (↑ ↓ choose,
+Return or Tab inserts, Esc closes the list).  Only the instructions that the
+simulator executes are offered; the other instructions of pytunia are offered
+only if none of them fits.  After an instruction, Ctrl+Tab completes its
+operand: the labels of the method after `goto` and the `if` instructions, the
+names declared by `.locals` after `iload`, `istore`, `aload`, `astore` and
+`iinc`, the static methods of the class after `invokestatic`, and
+`System.out`, `System.err` and the print methods after `getstatic` and
+`invokevirtual`.  Ctrl+Tab after a complete instruction continues with its
+operand, e.g. `goto` → `goto loop`.  Directives are completed, too:
+`.e` → `.end method`, `.li` → `.limit stack` or `.limit locals`.  (On Windows
+and Linux, Ctrl+Space does the same as Ctrl+Tab.)
+
+**The keys of the editor** (F1 lists them all; on Windows and Linux, read
+Ctrl for ⌘ and Alt for ⌥):
+
+| Key                    | Effect                                                     |
+|------------------------|------------------------------------------------------------|
+| Tab / ⇧Tab             | indents / unindents the line or the selected lines         |
+| Return                 | begins a new line, indented like the one above (deeper after a label or `.method`) |
+| ⌘Z / ⌘⇧Z (Ctrl+Y)      | undo / redo                                                |
+| ⌘X / ⌘C / ⌘V / ⌘A      | cut / copy / paste / select all                            |
+| ⌘/ (also ⌘#)           | comments the lines out, or back in                         |
+| ⌘D                     | duplicates the line or the selected lines                  |
+| ⌘⇧K                    | deletes the line or the selected lines                     |
+| ⌥↑ / ⌥↓                | moves the line or the selected lines up / down             |
+| ⌘F, ⌘G / ⌘⇧G           | find, next / previous occurrence                           |
+| ⌘L                     | go to a line                                               |
+| ⌥← ⌥→, ⌘← ⌘→, ⌘↑ ⌘↓    | word, line, program (Windows/Linux: Ctrl+← Ctrl+→, Home End, Ctrl+Home Ctrl+End) |
+| ⌥⌫, ⌘⌫                 | deletes the word / the line before the cursor (Windows/Linux: Ctrl+Backspace) |
+
+On macOS, the Emacs keys ⌃A ⌃E ⌃F ⌃B ⌃N ⌃P ⌃D ⌃K work as in other Mac
+programs.  Breakpoints move with their lines when lines are inserted or
+deleted above them.
 
 ## The memory model
 
@@ -212,6 +267,9 @@ working area.  The user interface (`pytunium/gui.py`) animates these events.
       machine.py   the simulated JVM; one Event per instruction
       values.py    values in the cells, Java int arithmetic
       gui.py       Tkinter user interface
+      editor.py    the editor of the program (Tkinter)
+      editing.py   completion, indentation and highlighting (no Tkinter)
+      keys.py      the list of keys that F1 shows
       examples/    Sum.jas, Hello.jas, Primes.jas
     tests/         unit tests (no window is opened)
 
