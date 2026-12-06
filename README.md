@@ -20,6 +20,15 @@ The window has three columns:
 Below the columns, the output area shows what the program prints, and the
 warnings and errors of the simulator.
 
+## In the browser
+
+pytunium also runs in the browser, without any installation:
+<https://karlstroetmann.github.io/pytunium/>.  The web version is the same
+simulator; only a few keys differ, since a browser keeps them for itself (see
+[web/README.md](https://github.com/karlstroetmann/pytunium/blob/main/web/README.md)).
+When it is opened for the first time, the browser loads Python, which takes a
+few seconds.
+
 ## Installation
 
 pytunium is available on [PyPI](https://pypi.org/project/pytunium/):
@@ -271,6 +280,7 @@ working area.  The user interface (`pytunium/gui.py`) animates these events.
       editing.py   completion, indentation and highlighting (no Tkinter)
       keys.py      the list of keys that F1 shows
       examples/    Sum.jas, Hello.jas, Primes.jas
+    web/           the web version (see web/README.md)
     tests/         unit tests (no window is opened)
 
 ## License

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pytunium</title>
+  <meta name="description" content="pytunium, a simulator for the assembler programs of pytunia, in the browser">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="pyodide/pyodide.js"></script>
+  <script defer src="editor.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div id="bar">
+    <button id="b-play" tabindex="-1" disabled>▶&nbsp; Play</button>
+    <button id="b-step" tabindex="-1" disabled>→&nbsp; Step</button>
+    <button id="b-over" tabindex="-1" disabled>↷&nbsp; Step Over</button>
+    <button id="b-out" tabindex="-1" disabled>↑&nbsp; Step Out</button>
+    <button id="b-stop" tabindex="-1" disabled>■&nbsp; Stop</button>
+    <button id="b-reset" tabindex="-1" disabled>↺&nbsp; Reset</button>
+    <span class="sep"></span>
+    <label for="speed">Speed</label>
+    <input id="speed" type="range" min="1" max="10" step="1" value="5" tabindex="-1">
+    <span id="l-speed" class="dim"></span>
+    <span class="sep"></span>
+    <button id="b-keys" tabindex="-1">Keys&nbsp; F1</button>
+    <span id="status" class="dim"></span>
+  </div>
+  <div id="top">
+    <div id="src">
+      <div class="head">
+        <span id="l-program" class="title">Program</span>
+        <span id="l-edit" class="dim"></span>
+        <button id="b-new" tabindex="-1">New</button>
+        <button id="b-examples" tabindex="-1">Examples ▾</button>
+        <button id="b-open" tabindex="-1">Open…</button>
+        <button id="b-save" tabindex="-1">Save</button>
+      </div>
+      <div id="editor"></div>
+    </div>
+    <div id="hsash" class="sash"></div>
+    <div id="stack-pane">
+      <canvas id="canvas" tabindex="0" aria-label="The stack and the working area"></canvas>
+      <div id="loading">Loading Python …</div>
+    </div>
+  </div>
+  <div id="vsash" class="sash"></div>
+  <div id="out-pane">
+    <div class="head">
+      <span class="title">Output</span>
+      <span class="links"><span id="version"></span> · <a id="lecture">Formal Languages: lecture notes and
+        simulators</a> · <a id="repository">pytunium on GitHub</a></span>
+    </div>
+    <div id="out"></div>
+  </div>
+  <div id="examples" class="menu" hidden></div>
+  <div id="overlay" hidden></div>
+  <input id="file-input" type="file" accept=".jas,.j,text/plain" hidden>
+</body>
+</html>
