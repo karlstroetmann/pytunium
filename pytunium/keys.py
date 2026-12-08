@@ -51,6 +51,7 @@ def key_table(aqua):
             ("Space, →", "Step"),
             ("←", "Back: undoes the last instruction (as often as wanted)"),
             (shift + "Space, " + shift + "→", "Step Over"),
+            (shift + "←", "Back Over: like Back, but a method call is undone completely"),
             ("↑", "Step Out"),
             ("Return", "Play / Stop"),
         ]),

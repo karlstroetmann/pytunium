@@ -402,5 +402,90 @@ class TestBack(unittest.TestCase):
         self.assertEqual(m.step().warning, events[2].warning)
 
 
+FACT = """\
+.method public static fact(int) int
+    .limit locals 1
+    .limit stack  3
+    iload 0
+    ifeq base
+    iload 0
+    iload 0
+    iconst_1
+    isub
+    invokestatic Test.fact(int) int
+    imul
+    ireturn
+base:
+    iconst_1
+    ireturn
+.end method"""
+
+
+class TestBackOver(unittest.TestCase):
+    def run_until_return(self, m):
+        while not (m.last_event and m.last_event.insn.op in ("ireturn", "return")):
+            m.step()
+        return m.last_event
+
+    def test_sum(self):
+        with mock.patch.object(machine, "CHECKPOINT_INTERVAL", 7):
+            with open(os.path.join(EXAMPLES, "Sum.jas"), encoding="utf-8") as f:
+                prog = parse(f.read())
+            m = Machine(prog)
+            states, events = [state(m)], [None]
+            while m.state == "running":
+                events.append(m.step())
+                states.append(state(m))
+            m = Machine(prog)
+            self.run_until_return(m)
+            ev = m.back_over()                  # the call of sum is undone
+            self.assertEqual(m.current_instruction().text, "invokestatic Sum.sum(int) int")
+            self.assertEqual(state(m), states[m.steps])
+            self.assertTrue(same_event(ev, events[m.steps]))
+            ev = m.back_over()                  # no call: the same as back()
+            self.assertEqual(ev.insn.op, "dup")
+            self.assertEqual(state(m), states[3])
+
+    def test_recursion(self):
+        # only the call that has returned is undone, not the calls around it
+        m = Machine(program("    bipush 3\n    invokestatic Test.fact(int) int\n"
+                            "    pop\n    return", FACT))
+        ev = self.run_until_return(m)           # fact(0) returns to fact(1)
+        depth = len(ev.before.frames)
+        self.assertEqual(depth, 5)
+        m.back_over()
+        self.assertEqual(len(m.frames), depth - 1)
+        self.assertEqual(m.current_instruction().op, "invokestatic")
+        self.assertEqual(m.memory[m.frames[-1].lv], 1)          # in fact(1)
+        self.assertEqual(m.memory[m.sp], 0)                     # the argument of fact(0)
+        while m.state == "running":
+            m.step()
+        m.back()                                # return from main
+        m.back()                                # pop
+        m.back_over()                           # the call of fact(3)
+        self.assertEqual((len(m.frames), m.steps), (1, 1))
+        self.assertEqual(m.current_instruction().op, "invokestatic")
+
+    def test_like_back(self):
+        prog = program("    bipush 3\n    invokestatic Test.fact(int) int\n"
+                       "    pop\n    return", FACT)
+        for steps in (1, 2, 5):
+            a, b = Machine(prog), Machine(prog)
+            for _ in range(steps):
+                a.step()
+                b.step()
+            a.back()
+            b.back_over()
+            self.assertEqual(state(a), state(b))
+        m = Machine(program("    iadd\n    return"))
+        m.step()                                # an error
+        self.assertIsNone(m.back_over())
+        self.assertEqual(m.state, "running")
+        m = Machine(program("    return"))
+        m.step()                                # the return from main ends the program
+        self.assertIsNone(m.back_over())
+        self.assertEqual(m.steps, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

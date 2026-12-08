@@ -77,6 +77,7 @@ animation).
 | Button / key                    | Effect                                                   |
 |---------------------------------|----------------------------------------------------------|
 | **Play** / Return, F5           | runs the program, animated with the chosen speed         |
+| **Back Over** / ⇧←             | like Back, but a method call is undone completely (see below) |
 | **Back** / ←                    | undoes the last instruction (as often as wanted, see below) |
 | **Step** / Space, →, F6         | executes one instruction                                 |
 | **Step Over** / ⇧Space, ⇧→, F7  | like Step, but a method call is executed completely (see below) |
@@ -119,6 +120,12 @@ beginning of the program is reached, also after the program has finished or
 has been stopped by an error.  After Back, Step executes the instruction
 again.  Back undoes single instructions, also after Play, Step Over and Step
 Out.
+
+**Back Over** is Step Over backwards: if the last instruction has returned from
+a method, the whole call is undone, and the simulation stops before the
+`invokestatic` that has called the method.  For any other instruction, Back
+Over does the same as Back, so pressing Back Over repeatedly walks back
+through `main` without descending into the methods it calls.
 
 ## Editing the program
 
@@ -282,6 +289,8 @@ store every state: it saves the state every 1000 steps, and `back()` restores
 the last saved state before the step and executes the instructions from there
 again, which also gives back the `Event` of the step before.  Thus the history
 is complete even for millions of steps, and Back takes a few milliseconds.
+`Machine.back_over()` finds the call that it undoes in the frame of the
+method: every frame knows the number of steps executed before its call.
 
     pytunium/
       program.py   parser for pytunia programs (Java notation and descriptors)

@@ -15,8 +15,9 @@ The program can be edited (editor.py).  As soon as its text differs from the
 text that was assembled, the simulation pauses until Reset assembles the
 program again.
 
-Back undoes the last instruction, as often as wanted (Machine.back()); the
-output that the undone instructions have written disappears, too.
+Back undoes the last instruction, as often as wanted (Machine.back()), and
+Back Over undoes a whole method call when it reaches its return; the output
+that the undone instructions have written disappears, too.
 
 The stack and the working area are drawn on one canvas, so that values can move
 between them.  Every step of the machine is animated in three phases:
@@ -249,6 +250,8 @@ class App:
         bar = ttk.Frame(root, padding=(10, 8, 10, 6))
         bar.pack(side="top", fill="x")
         self.b_play = ttk.Button(bar, text="▶  Play", command=self.play, takefocus=0)
+        self.b_back_over = ttk.Button(bar, text="↶  Back Over", command=self.back_over,
+                                      takefocus=0)
         self.b_back = ttk.Button(bar, text="←  Back", command=self.back, takefocus=0)
         self.b_step = ttk.Button(bar, text="→  Step", command=self.step, takefocus=0)
         self.b_over = ttk.Button(bar, text="↷  Step Over", command=self.step_over,
@@ -257,8 +260,8 @@ class App:
                                 takefocus=0)
         self.b_stop = ttk.Button(bar, text="■  Stop", command=self.stop, takefocus=0)
         self.b_reset = ttk.Button(bar, text="↺  Reset", command=self.reset, takefocus=0)
-        for b in (self.b_play, self.b_back, self.b_step, self.b_over, self.b_out,
-                  self.b_stop, self.b_reset):
+        for b in (self.b_play, self.b_back_over, self.b_back, self.b_step, self.b_over,
+                  self.b_out, self.b_stop, self.b_reset):
             b.pack(side="left", padx=(0, 6))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
         ttk.Label(bar, text="Speed").pack(side="left")
@@ -341,6 +344,7 @@ class App:
         # no text field has the focus
         for seq, func in (("<space>", self.step), ("<Right>", self.step), ("<Left>", self.back),
                           ("<Shift-space>", self.step_over), ("<Shift-Right>", self.step_over),
+                          ("<Shift-Left>", self.back_over),
                           ("<Up>", self.step_out), ("<Return>", self.play_or_stop)):
             r.bind(seq, lambda e, f=func: None if self._typing() else f())
         r.bind("<Escape>", lambda e: self.stop())
@@ -612,9 +616,9 @@ class App:
             if not result.checked_by_pytunia:
                 self.message("pytunia is not installed, so the syntax has not been checked "
                              "by the assembler (pip install pytunia).", "info")
-            self.message("Space = Step, ← = Back, Shift+Space = Step Over, ↑ = Step Out, "
-                         "Return = Play/Stop.  Click a line number to set a breakpoint.",
-                         "info")
+            self.message("Space = Step, ← = Back, Shift+Space = Step Over, "
+                         "Shift+← = Back Over, ↑ = Step Out, Return = Play/Stop.  "
+                         "Click a line number to set a breakpoint.", "info")
             self.message("Click into the program to edit it; Esc gives the keys back to the "
                          "simulation, and Reset assembles the edited program.  "
                          "F1 lists all keys.", "info")
@@ -761,8 +765,9 @@ class App:
         m = self.machine
         running = m is not None and m.state == "running" and not self.stale
         self.b_play.state(["!disabled"] if running and not self.playing else ["disabled"])
-        self.b_back.state(["!disabled"] if m is not None and not self.stale and m.can_go_back()
-                          else ["disabled"])
+        back = m is not None and not self.stale and m.can_go_back()
+        self.b_back.state(["!disabled"] if back else ["disabled"])
+        self.b_back_over.state(["!disabled"] if back else ["disabled"])
         self.b_step.state(["!disabled"] if running else ["disabled"])
         self.b_over.state(["!disabled"] if running else ["disabled"])
         # main has no caller to return to
@@ -812,8 +817,26 @@ class App:
         if m is None or self.stale or not m.can_go_back():
             return
         self._halt()
-        ev = m.back()
-        self._undo_output(m.steps)
+        self._went_back(m.back())
+
+    def back_over(self):
+        """Like Back, but if the last instruction has returned from a method,
+        the whole call is undone: the simulation goes back to the call."""
+        m = self.machine
+        if m is None or self.stale or not m.can_go_back():
+            return
+        self._halt()
+        steps, last = m.steps, m.last_event
+        ev = m.back_over()
+        if ev is not None and steps - m.steps > 1:
+            ev.notes.append(("Back Over has undone the call of %s: %d instructions."
+                             % (last.method.name, steps - m.steps), "note"))
+        self._went_back(ev)
+
+    def _went_back(self, ev):
+        """Shows the state after Back or Back Over; ev is the event of the
+        step before (None at the beginning)."""
+        self._undo_output(self.machine.steps)
         self.event = ev
         self._auto_view(ev)
         self.render(ev, "done")

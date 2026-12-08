@@ -283,15 +283,17 @@ class App {
     root.setProperty('--code-family', CODE_FAMILY);
     root.setProperty('--ui-family', UI_FAMILY);
     this.bPlay = $('b-play');
+    this.bBackOver = $('b-back-over');
     this.bBack = $('b-back');
     this.bStep = $('b-step');
     this.bOver = $('b-over');
     this.bOut = $('b-out');
     this.bStop = $('b-stop');
     this.bReset = $('b-reset');
-    const buttons = [[this.bPlay, () => this.play()], [this.bBack, () => this.back()], [this.bStep, () => this.step()],
-      [this.bOver, () => this.stepOver()], [this.bOut, () => this.stepOut()], [this.bStop, () => this.stop()],
-      [this.bReset, () => this.reset()], [$('b-keys'), () => this.showKeys()], [$('b-new'), () => this.newFile()],
+    const buttons = [[this.bPlay, () => this.play()], [this.bBackOver, () => this.backOver()],
+      [this.bBack, () => this.back()], [this.bStep, () => this.step()], [this.bOver, () => this.stepOver()],
+      [this.bOut, () => this.stepOut()], [this.bStop, () => this.stop()], [this.bReset, () => this.reset()],
+      [$('b-keys'), () => this.showKeys()], [$('b-new'), () => this.newFile()],
       [$('b-open'), () => this.openDialog()], [$('b-save'), () => this.save()],
       [$('b-examples'), () => this.toggleExamples()]];
     for (const [button, action] of buttons) {
@@ -451,8 +453,8 @@ class App {
       action = () => this.stop();
     } else if (!this.typing()) {
       const keys = { ' ': () => this.step(), 'S ': () => this.stepOver(), ArrowRight: () => this.step(),
-        SArrowRight: () => this.stepOver(), ArrowLeft: () => this.back(), ArrowUp: () => this.stepOut(),
-        Enter: () => this.playOrStop(), SEnter: () => this.playOrStop() };
+        SArrowRight: () => this.stepOver(), ArrowLeft: () => this.back(), SArrowLeft: () => this.backOver(),
+        ArrowUp: () => this.stepOut(), Enter: () => this.playOrStop(), SEnter: () => this.playOrStop() };
       action = keys[m + k] ?? null;
     }
     if (action !== null) {
@@ -803,8 +805,8 @@ class App {
       for (const [line, msg] of result.warnings) {
         this.message(line ? `line ${line}: ${msg}` : msg, 'warn');
       }
-      this.message('Space = Step, ← = Back, Shift+Space = Step Over, ↑ = Step Out, Return = Play/Stop.  '
-        + 'Click a line number to set a breakpoint.', 'info');
+      this.message('Space = Step, ← = Back, Shift+Space = Step Over, Shift+← = Back Over, ↑ = Step Out, '
+        + 'Return = Play/Stop.  Click a line number to set a breakpoint.', 'info');
       this.message('Click into the program to edit it; Esc gives the keys back to the simulation, and Reset '
         + 'assembles the edited program.  F1 lists all keys.', 'info');
     }
@@ -936,6 +938,7 @@ class App {
     const running = st !== null && st.state === 'running' && !this.stale;
     this.bPlay.disabled = !(running && !this.playing);
     this.bBack.disabled = !(st !== null && st.can_back && !this.stale);
+    this.bBackOver.disabled = this.bBack.disabled;
     this.bStep.disabled = !running;
     this.bOver.disabled = !running;
     this.bOut.disabled = !(running && st.depth > 1);        // main has no caller to return to
@@ -986,23 +989,41 @@ class App {
   // Undoes the last instruction: the stack, the working area and the output are shown as they were one step
   // before.  Stops playing.
   back() {
+    this.goBack('back');
+  }
+
+  // Like Back, but if the last instruction has returned from a method, the whole call is undone: the simulation
+  // goes back to the call.
+  backOver() {
+    this.goBack('back_over');
+  }
+
+  // Calls the function back or back_over of the bridge and shows the state of the step before.
+  goBack(name) {
     const st = this.st;
     if (st === null || !st.can_back || this.stale) {
       return;
     }
     this.halt();
+    const last = this.event;          // the event of the last step
     let answer;
     try {
-      answer = this.call('back');
+      answer = this.call(name);
     } catch (e) {
       this.internalError(e);
       return;
     }
     this.st = answer.state;
+    const ev = answer.event;
+    const undone = st.steps - this.st.steps;
+    if (ev !== null && undone > 1) {
+      ev.notes.push([`Back Over has undone the call of ${this.program.methods[last.method].name}: ${undone} `
+        + 'instructions.', 'note']);
+    }
     this.undoOutput(this.st.steps);
-    this.event = answer.event;
-    this.autoView(this.event);
-    this.render(this.event, 'done');
+    this.event = ev;
+    this.autoView(ev);
+    this.render(ev, 'done');
     this.highlightLines();
     this.updateControls();
   }

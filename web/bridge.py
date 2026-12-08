@@ -249,6 +249,13 @@ def back():
     return _dumps({"event": None if ev is None else _event(ev), "state": _state()})
 
 
+def back_over():
+    """App.back_over: like back, but if the last instruction has returned
+    from a method, the whole call is undone."""
+    ev = SESSION.machine.back_over()
+    return _dumps({"event": None if ev is None else _event(ev), "state": _state()})
+
+
 def _at_end_of_call(depth):
     """App._at_end_of_call: True if the next instruction returns from the
     call that Step Over or Step Out executes."""

@@ -74,6 +74,15 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(answer["state"]["steps"], 0)
         self.assertFalse(answer["state"]["can_back"])
 
+    def test_back_over(self):
+        bridge.assemble(bridge.example("Sum.jas"), "Sum.jas")
+        steps = [json.loads(bridge.step()) for _ in range(407)]
+        self.assertEqual(steps[-1]["event"]["insn"]["op"], "ireturn")
+        answer = json.loads(bridge.back_over())
+        self.assertEqual(answer["state"]["steps"], 4)
+        self.assertEqual(answer["state"]["next"]["op"], "invokestatic")
+        self.assertEqual(answer["event"], steps[3]["event"])
+
     def test_errors(self):
         answer = json.loads(bridge.assemble(".class public X\n.super java.lang.Object\nfoo\n", "X.jas"))
         self.assertIsNone(answer["state"])

@@ -28,6 +28,8 @@ complete history needs no copy of every state: every CHECKPOINT_INTERVAL
 steps, the state is saved, and back() restores the last checkpoint before the
 step and executes the instructions from there again.  This also gives back
 the Event of the step before, which the user interface shows.
+Machine.back_over() undoes a whole method call at once: every frame knows the
+number of steps that had been executed before its method was called.
 """
 
 import operator
@@ -60,6 +62,7 @@ class Frame:
     lv: int                 # the address of the first argument
     n_args: int             # number of arguments
     n_locals: int           # number of local variables (including arguments)
+    call_step: int = 0      # number of steps executed before the call (back_over)
 
     @property
     def link(self):
@@ -239,6 +242,7 @@ class Machine:
         self.max_operands = {self._key(main): 0}
         self.warned = set()         # methods whose .limit stack was exceeded
         self._ev = None
+        self.last_event = None      # the Event of the last step (None: no step)
         # the states after 0, CHECKPOINT_INTERVAL, 2 * CHECKPOINT_INTERVAL, ... steps
         self._checkpoints = [self._save()]
 
@@ -253,6 +257,7 @@ class Machine:
         self.memory, self.frames = list(memory), list(frames)
         self.max_operands, self.warned = dict(max_operands), set(warned)
         self._ev = None
+        self.last_event = None
 
     @staticmethod
     def _key(method):
@@ -307,7 +312,7 @@ class Machine:
             raise RuntimeError("the program is not running")
         insn = self.current_instruction()
         ev = Event(insn, self.method, self.snapshot(), index=self.steps)
-        self._ev = ev
+        self._ev = self.last_event = ev
         saved = (list(self.memory), self.sp, self.lv, list(self.frames), self.pc)
         self._next_pc = self.pc + 1
         try:
@@ -357,8 +362,23 @@ class Machine:
         the program is reached."""
         if not self.can_go_back():
             raise RuntimeError("no instruction has been executed")
-        # the number of steps after the undo; a step that fails does not count
-        target = self.steps if self.state == "error" else self.steps - 1
+        # a step that fails does not count
+        return self._back_to(self.steps if self.state == "error" else self.steps - 1)
+
+    def back_over(self):
+        """Like back(), but if the last instruction has returned from a
+        method, the whole call is undone: the machine is in the state before
+        the call, and invokestatic is the next instruction again."""
+        ev = self.last_event
+        if (self.state != "error" and ev is not None and ev.insn is not None
+                and ev.insn.op in ("ireturn", "areturn", "return") and not ev.finished):
+            # the frame of the method that has returned
+            return self._back_to(ev.before.frames[-1].call_step)
+        return self.back()
+
+    def _back_to(self, target):
+        """Goes back to the state after the given number of steps; returns
+        the Event of the last of them (None if target is 0)."""
         if target == 0:
             self._restore(self._checkpoints[0])
             return None
@@ -811,7 +831,7 @@ class Machine:
         old_lv = self.lv
         self.sp = lv + n_locals - 1
         self.lv = lv
-        self.frames.append(Frame(m, lv, n, n_locals))
+        self.frames.append(Frame(m, lv, n, n_locals, self.steps))
         key = self._key(m)
         self.max_operands.setdefault(key, 0)
         ret = ReturnAddress(caller.method, self.pc + 1, caller.method.line_of(self.pc + 1))
