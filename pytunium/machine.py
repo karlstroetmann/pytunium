@@ -22,6 +22,12 @@ Each call of Machine.step() executes one instruction and returns an Event that
 describes what happened: which cells were taken from the stack, which cells
 were written, and a formula that shows the computation.  The user interface
 animates these events.
+
+Machine.back() undoes the last step.  The machine is deterministic, so the
+complete history needs no copy of every state: every CHECKPOINT_INTERVAL
+steps, the state is saved, and back() restores the last checkpoint before the
+step and executes the instructions from there again.  This also gives back
+the Event of the step before, which the user interface shows.
 """
 
 import operator
@@ -33,6 +39,9 @@ from .values import (UNINIT, NULL, Ref, StringRef, PrintStreamRef, ArrayRef,
                      type_name, INT_MIN)
 
 VERIFY = " The bytecode verifier of the JVM would reject this program."
+
+# back() executes at most this number of instructions again
+CHECKPOINT_INTERVAL = 1000
 
 
 class MachineError(Exception):
@@ -152,6 +161,7 @@ class Event:
     finished: bool = False
     jumped: bool = False
     next: object = None     # the instruction that will be executed next
+    index: int = 0          # the number of steps executed before this one
 
     def slot_value(self, slot):
         if slot.startswith("$"):
@@ -229,6 +239,20 @@ class Machine:
         self.max_operands = {self._key(main): 0}
         self.warned = set()         # methods whose .limit stack was exceeded
         self._ev = None
+        # the states after 0, CHECKPOINT_INTERVAL, 2 * CHECKPOINT_INTERVAL, ... steps
+        self._checkpoints = [self._save()]
+
+    def _save(self):
+        """The complete state of the machine, for back()."""
+        return (tuple(self.memory), self.sp, self.lv, tuple(self.frames), self.pc,
+                self.steps, self.state, dict(self.max_operands), frozenset(self.warned))
+
+    def _restore(self, saved):
+        (memory, self.sp, self.lv, frames, self.pc, self.steps, self.state,
+         max_operands, warned) = saved
+        self.memory, self.frames = list(memory), list(frames)
+        self.max_operands, self.warned = dict(max_operands), set(warned)
+        self._ev = None
 
     @staticmethod
     def _key(method):
@@ -282,7 +306,7 @@ class Machine:
         if self.state != "running":
             raise RuntimeError("the program is not running")
         insn = self.current_instruction()
-        ev = Event(insn, self.method, self.snapshot())
+        ev = Event(insn, self.method, self.snapshot(), index=self.steps)
         self._ev = ev
         saved = (list(self.memory), self.sp, self.lv, list(self.frames), self.pc)
         self._next_pc = self.pc + 1
@@ -315,7 +339,35 @@ class Machine:
             ev.mid = ev.after
         self._check_stack(ev)
         ev.next = self.current_instruction()
+        if (self.state == "running" and self.steps % CHECKPOINT_INTERVAL == 0
+                and self.steps // CHECKPOINT_INTERVAL == len(self._checkpoints)):
+            self._checkpoints.append(self._save())
         return ev
+
+    def can_go_back(self):
+        """True if there is a step that back() can undo."""
+        return self.steps > 0 or self.state == "error"
+
+    def back(self):
+        """Undoes the last call of step(): the machine is in the state it was
+        in before.  After an error, this is the state before the instruction
+        that failed, so the machine is running again.  Returns the Event of
+        the step that led to this state, as step() returned it, or None if no
+        instruction has been executed.  Can be called until the beginning of
+        the program is reached."""
+        if not self.can_go_back():
+            raise RuntimeError("no instruction has been executed")
+        # the number of steps after the undo; a step that fails does not count
+        target = self.steps if self.state == "error" else self.steps - 1
+        if target == 0:
+            self._restore(self._checkpoints[0])
+            return None
+        # the checkpoints after the current state stay valid, since the
+        # machine executes the same instructions again
+        self._restore(self._checkpoints[(target - 1) // CHECKPOINT_INTERVAL])
+        while self.steps < target - 1:
+            self.step()
+        return self.step()
 
     @staticmethod
     def _as_text(ev, item):

@@ -2,7 +2,7 @@
 The user interface of pytunium, written with Tkinter.
 
     +----------------------------------------------------------------------+
-    | Play  Step  Stop  Reset |  Speed ---o---  |  Keys F1          status |
+    | Play  Back  Step  Stop  Reset |  Speed ---o---  |  Keys F1    status |
     +----------------------+-----------------------------------------------+
     | Program  Open… Save  |  stack                |  working area         |
     | (editor)             |                       |                       |
@@ -14,6 +14,9 @@ The user interface of pytunium, written with Tkinter.
 The program can be edited (editor.py).  As soon as its text differs from the
 text that was assembled, the simulation pauses until Reset assembles the
 program again.
+
+Back undoes the last instruction, as often as wanted (Machine.back()); the
+output that the undone instructions have written disappears, too.
 
 The stack and the working area are drawn on one canvas, so that values can move
 between them.  Every step of the machine is animated in three phases:
@@ -180,6 +183,10 @@ class App:
         self.play_job = None
         self.view_base = 0          # the lowest address that is visible
         self.load_errors = []
+        # the output area: the step that is reported (-1: none), and pairs
+        # (step, index of the text widget where the output of the step begins)
+        self._out_step = -1
+        self._out_marks = []
         self.geom = None
         self.slots = {}
         self._token_count = 0
@@ -242,6 +249,7 @@ class App:
         bar = ttk.Frame(root, padding=(10, 8, 10, 6))
         bar.pack(side="top", fill="x")
         self.b_play = ttk.Button(bar, text="▶  Play", command=self.play, takefocus=0)
+        self.b_back = ttk.Button(bar, text="←  Back", command=self.back, takefocus=0)
         self.b_step = ttk.Button(bar, text="→  Step", command=self.step, takefocus=0)
         self.b_over = ttk.Button(bar, text="↷  Step Over", command=self.step_over,
                                  takefocus=0)
@@ -249,8 +257,8 @@ class App:
                                 takefocus=0)
         self.b_stop = ttk.Button(bar, text="■  Stop", command=self.stop, takefocus=0)
         self.b_reset = ttk.Button(bar, text="↺  Reset", command=self.reset, takefocus=0)
-        for b in (self.b_play, self.b_step, self.b_over, self.b_out, self.b_stop,
-                  self.b_reset):
+        for b in (self.b_play, self.b_back, self.b_step, self.b_over, self.b_out,
+                  self.b_stop, self.b_reset):
             b.pack(side="left", padx=(0, 6))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
         ttk.Label(bar, text="Speed").pack(side="left")
@@ -331,7 +339,7 @@ class App:
         mod = "Command" if self.aqua else "Control"
         # these keys also edit text, so they control the simulation only if
         # no text field has the focus
-        for seq, func in (("<space>", self.step), ("<Right>", self.step),
+        for seq, func in (("<space>", self.step), ("<Right>", self.step), ("<Left>", self.back),
                           ("<Shift-space>", self.step_over), ("<Shift-Right>", self.step_over),
                           ("<Up>", self.step_out), ("<Return>", self.play_or_stop)):
             r.bind(seq, lambda e, f=func: None if self._typing() else f())
@@ -604,7 +612,7 @@ class App:
             if not result.checked_by_pytunia:
                 self.message("pytunia is not installed, so the syntax has not been checked "
                              "by the assembler (pip install pytunia).", "info")
-            self.message("Space = Step, Shift+Space = Step Over, ↑ = Step Out, "
+            self.message("Space = Step, ← = Back, Shift+Space = Step Over, ↑ = Step Out, "
                          "Return = Play/Stop.  Click a line number to set a breakpoint.",
                          "info")
             self.message("Click into the program to edit it; Esc gives the keys back to the "
@@ -683,8 +691,12 @@ class App:
         self.out.delete("1.0", "end")
         self.out.configure(state="disabled")
         self._out_at_line_start = True
+        self._out_step = -1
+        self._out_marks = []
 
     def _write_output(self, text, tag=()):
+        if text and (not self._out_marks or self._out_marks[-1][0] != self._out_step):
+            self._out_marks.append((self._out_step, self.out.index("end-1c")))
         self.out.configure(state="normal")
         self.out.insert("end", text, tag)
         self.out.configure(state="disabled")
@@ -698,8 +710,26 @@ class App:
             self._write_output("\n")
         self._write_output(text + "\n", (kind,))
 
+    def _undo_output(self, steps):
+        """Removes what the steps from the given number on have written, i.e.
+        everything since the machine had executed that number of steps."""
+        marks = self._out_marks
+        k = len(marks)
+        while k > 0 and marks[k - 1][0] >= steps:
+            k -= 1
+        if k < len(marks):
+            self.out.configure(state="normal")
+            # not up to "end": Tk would delete the line break before, too
+            self.out.delete(marks[k][1], "end-1c")
+            self.out.configure(state="disabled")
+            del marks[k:]
+            self.out.see("end")
+            self._out_at_line_start = self.out.get("end-2c", "end-1c") in ("", "\n")
+        self._out_step = steps - 1
+
     def _report(self, ev):
         """Writes the output, warnings and errors of an event."""
+        self._out_step = ev.index     # Back removes them again
         if ev.output and ev.stream == "out":
             self._write_output(ev.output)
         elif ev.output:
@@ -731,6 +761,8 @@ class App:
         m = self.machine
         running = m is not None and m.state == "running" and not self.stale
         self.b_play.state(["!disabled"] if running and not self.playing else ["disabled"])
+        self.b_back.state(["!disabled"] if m is not None and not self.stale and m.can_go_back()
+                          else ["disabled"])
         self.b_step.state(["!disabled"] if running else ["disabled"])
         self.b_over.state(["!disabled"] if running else ["disabled"])
         # main has no caller to return to
@@ -772,6 +804,21 @@ class App:
         if self.playing:
             self.stop()
         self._step(None)
+
+    def back(self):
+        """Undoes the last instruction: the stack, the working area and the
+        output are shown as they were one step before.  Stops playing."""
+        m = self.machine
+        if m is None or self.stale or not m.can_go_back():
+            return
+        self._halt()
+        ev = m.back()
+        self._undo_output(m.steps)
+        self.event = ev
+        self._auto_view(ev)
+        self.render(ev, "done")
+        self._highlight_lines()
+        self._update_controls()
 
     def step_over(self):
         """Executes the next instruction.  If it calls a method, the whole
@@ -1311,9 +1358,11 @@ class App:
             text, color = ("The program has been edited.  Reset assembles it and starts "
                            "the simulation again.", C["warn"])
         elif m.state == "finished":
-            text, color = "The program has finished.  Press Reset to run it again.", C["true"]
+            text, color = ("The program has finished.  Back undoes the last instruction, "
+                           "Reset runs the program again.", C["true"])
         elif m.state == "error":
-            text, color = "The simulation has stopped.  Press Reset to start again.", C["error"]
+            text, color = ("The simulation has stopped.  Back undoes the instruction, "
+                           "Reset starts again.", C["error"])
         elif insn is None:
             text, color = "Next: the end of the method is reached", C["warn"]
         else:

@@ -156,8 +156,9 @@ def _snapshot(s):
 
 def _report(ev):
     """The messages that App._report writes into the output area for the
-    event: pairs (kind, text), where kind is "out" or "err" for the output
-    of the program, and "error", "warn" or "info" for a message."""
+    event: triples (kind, text, index), where kind is "out" or "err" for the
+    output of the program, and "error", "warn" or "info" for a message, and
+    index is the index of the event (Back removes the messages again)."""
     m = SESSION.machine
     result = []
     if ev.output and ev.stream == "out":
@@ -173,7 +174,7 @@ def _report(ev):
         result.append(["info", "The program has finished after %d steps." % m.steps])
         for line in m.usage_report():
             result.append(["info", "  " + line])
-    return result
+    return [r + [ev.index] for r in result]
 
 
 def _event(ev):
@@ -195,7 +196,7 @@ def _event(ev):
                     for line in ev.formula],
         "notes": [list(note) for note in ev.notes],
         "warning": ev.warning, "error": ev.error, "finished": ev.finished,
-        "next": _insn(ev.next),
+        "next": _insn(ev.next), "index": ev.index,
         "report": _report(ev),
     }
 
@@ -206,8 +207,8 @@ def _state():
     m = SESSION.machine
     if m is None:
         return None
-    return {"state": m.state, "steps": m.steps, "depth": len(m.frames),
-            "method": m.method.name, "line": m.current_line(),
+    return {"state": m.state, "steps": m.steps, "can_back": m.can_go_back(),
+            "depth": len(m.frames), "method": m.method.name, "line": m.current_line(),
             "next": _insn(m.current_instruction()), "memlen": len(m.memory),
             "snap": _snapshot(m.snapshot())}
 
@@ -241,6 +242,13 @@ def step():
     return _dumps({"event": _event(ev), "state": _state()})
 
 
+def back():
+    """App.back: undoes the last instruction.  The event is the one of the
+    step before (None at the beginning)."""
+    ev = SESSION.machine.back()
+    return _dumps({"event": None if ev is None else _event(ev), "state": _state()})
+
+
 def _at_end_of_call(depth):
     """App._at_end_of_call: True if the next instruction returns from the
     call that Step Over or Step Out executes."""
@@ -254,7 +262,8 @@ def _stops_play(ev, breakpoints, reports):
     if ev.error or ev.warning or ev.finished or SESSION.machine.state != "running":
         return True
     if ev.next is not None and ev.next.line in breakpoints:
-        reports.append(["info", "Stopped at the breakpoint in line %d." % ev.next.line])
+        reports.append(["info", "Stopped at the breakpoint in line %d." % ev.next.line,
+                        ev.index])
         return True
     return False
 

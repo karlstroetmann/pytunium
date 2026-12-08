@@ -40,7 +40,10 @@ class TestBridge(unittest.TestCase):
                 self.assertEqual(step["state"]["steps"], machine.steps, name)
                 self.assertEqual([[v[1] if v else None for v in step["state"]["snap"]["memory"]]],
                                  [[None if v is None else str(v) for v in machine.memory]], name)
-                output += "".join(text for kind, text in step["event"]["report"] if kind == "out")
+                output += "".join(text for kind, text, index in step["event"]["report"]
+                                  if kind == "out")
+                self.assertTrue(all(index == step["event"]["index"]
+                                    for _, _, index in step["event"]["report"]), name)
             self.assertEqual(step["state"]["state"], machine.state, name)
             self.assertTrue(output, name)
 
@@ -49,10 +52,27 @@ class TestBridge(unittest.TestCase):
         answer = json.loads(bridge.turbo(-1, "[27]", 1000))
         self.assertTrue(answer["stop"])
         self.assertEqual(answer["state"]["line"], 27)
-        self.assertEqual(answer["reports"][-1], ["info", "Stopped at the breakpoint in line 27."])
+        self.assertEqual(answer["reports"][-1][:2],
+                         ["info", "Stopped at the breakpoint in line 27."])
+        self.assertEqual(answer["reports"][-1][2], answer["event"]["index"])
         answer = json.loads(bridge.turbo(-1, "[]", 1000))
         self.assertEqual(answer["state"]["state"], "finished")
-        self.assertIn(["out", "666\n"], answer["reports"])
+        self.assertIn(["out", "666\n"], [r[:2] for r in answer["reports"]])
+
+    def test_back(self):
+        answer = json.loads(bridge.assemble(bridge.example("Hello.jas"), "Hello.jas"))
+        self.assertFalse(answer["state"]["can_back"])
+        steps = [json.loads(bridge.step()) for _ in range(3)]
+        self.assertTrue(steps[-1]["state"]["can_back"])
+        answer = json.loads(bridge.back())
+        self.assertEqual(answer["state"]["steps"], 2)
+        self.assertEqual(answer["event"], steps[1]["event"])
+        self.assertEqual(answer["state"], steps[1]["state"])
+        json.loads(bridge.back())
+        answer = json.loads(bridge.back())
+        self.assertIsNone(answer["event"])
+        self.assertEqual(answer["state"]["steps"], 0)
+        self.assertFalse(answer["state"]["can_back"])
 
     def test_errors(self):
         answer = json.loads(bridge.assemble(".class public X\n.super java.lang.Object\nfoo\n", "X.jas"))

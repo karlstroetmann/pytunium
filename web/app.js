@@ -266,6 +266,7 @@ class App {
     this.modal = null;              // the dialog or the list of keys that is shown
     this.messageJob = null;
     this.atLineStart = true;
+    this.outStep = -1;              // the step whose output is written (-1: none); Back removes it
     this.wheel = 0;
     this.build();
     this.bindKeys();
@@ -282,12 +283,13 @@ class App {
     root.setProperty('--code-family', CODE_FAMILY);
     root.setProperty('--ui-family', UI_FAMILY);
     this.bPlay = $('b-play');
+    this.bBack = $('b-back');
     this.bStep = $('b-step');
     this.bOver = $('b-over');
     this.bOut = $('b-out');
     this.bStop = $('b-stop');
     this.bReset = $('b-reset');
-    const buttons = [[this.bPlay, () => this.play()], [this.bStep, () => this.step()],
+    const buttons = [[this.bPlay, () => this.play()], [this.bBack, () => this.back()], [this.bStep, () => this.step()],
       [this.bOver, () => this.stepOver()], [this.bOut, () => this.stepOut()], [this.bStop, () => this.stop()],
       [this.bReset, () => this.reset()], [$('b-keys'), () => this.showKeys()], [$('b-new'), () => this.newFile()],
       [$('b-open'), () => this.openDialog()], [$('b-save'), () => this.save()],
@@ -449,8 +451,8 @@ class App {
       action = () => this.stop();
     } else if (!this.typing()) {
       const keys = { ' ': () => this.step(), 'S ': () => this.stepOver(), ArrowRight: () => this.step(),
-        SArrowRight: () => this.stepOver(), ArrowUp: () => this.stepOut(), Enter: () => this.playOrStop(),
-        SEnter: () => this.playOrStop() };
+        SArrowRight: () => this.stepOver(), ArrowLeft: () => this.back(), ArrowUp: () => this.stepOut(),
+        Enter: () => this.playOrStop(), SEnter: () => this.playOrStop() };
       action = keys[m + k] ?? null;
     }
     if (action !== null) {
@@ -801,7 +803,7 @@ class App {
       for (const [line, msg] of result.warnings) {
         this.message(line ? `line ${line}: ${msg}` : msg, 'warn');
       }
-      this.message('Space = Step, Shift+Space = Step Over, ↑ = Step Out, Return = Play/Stop.  '
+      this.message('Space = Step, ← = Back, Shift+Space = Step Over, ↑ = Step Out, Return = Play/Stop.  '
         + 'Click a line number to set a breakpoint.', 'info');
       this.message('Click into the program to edit it; Esc gives the keys back to the simulation, and Reset '
         + 'assembles the edited program.  F1 lists all keys.', 'info');
@@ -866,11 +868,13 @@ class App {
   clearOutput() {
     this.out.textContent = '';
     this.atLineStart = true;
+    this.outStep = -1;
   }
 
   writeOutput(text, cls = null) {
     const span = document.createElement('span');
     span.textContent = text;
+    span.dataset.step = this.outStep;
     if (cls) {
       span.className = cls;
     }
@@ -889,7 +893,23 @@ class App {
     this.writeOutput(text + '\n', kind);
   }
 
-  writeReport([kind, text]) {
+  // Removes what the steps from the given number on have written, i.e. everything since the machine had
+  // executed that number of steps.
+  undoOutput(steps) {
+    let last = this.out.lastElementChild;
+    while (last !== null && Number(last.dataset.step) >= steps) {
+      last.remove();
+      last = this.out.lastElementChild;
+    }
+    while (last !== null && last.textContent === '') {
+      last = last.previousElementSibling;
+    }
+    this.atLineStart = last === null || last.textContent.endsWith('\n');
+    this.outStep = steps - 1;
+  }
+
+  writeReport([kind, text, index]) {
+    this.outStep = index;
     if (kind === 'out') {
       this.writeOutput(text);
     } else if (kind === 'err') {
@@ -915,6 +935,7 @@ class App {
     const st = this.st;
     const running = st !== null && st.state === 'running' && !this.stale;
     this.bPlay.disabled = !(running && !this.playing);
+    this.bBack.disabled = !(st !== null && st.can_back && !this.stale);
     this.bStep.disabled = !running;
     this.bOver.disabled = !running;
     this.bOut.disabled = !(running && st.depth > 1);        // main has no caller to return to
@@ -960,6 +981,30 @@ class App {
       this.stop();
     }
     this.doStep(null);
+  }
+
+  // Undoes the last instruction: the stack, the working area and the output are shown as they were one step
+  // before.  Stops playing.
+  back() {
+    const st = this.st;
+    if (st === null || !st.can_back || this.stale) {
+      return;
+    }
+    this.halt();
+    let answer;
+    try {
+      answer = this.call('back');
+    } catch (e) {
+      this.internalError(e);
+      return;
+    }
+    this.st = answer.state;
+    this.undoOutput(this.st.steps);
+    this.event = answer.event;
+    this.autoView(this.event);
+    this.render(this.event, 'done');
+    this.highlightLines();
+    this.updateControls();
   }
 
   // Executes the next instruction.  If it calls a method, the whole call is executed: the call and the
@@ -1079,6 +1124,7 @@ class App {
   }
 
   stepDone(ev, onDone) {
+    this.outStep = ev.index;
     ev.report.forEach((r) => this.writeReport(r));
     this.highlightLines();
     this.updateControls();
@@ -1669,9 +1715,10 @@ class App {
     if (this.stale) {
       [text, color] = ['The program has been edited.  Reset assembles it and starts the simulation again.', C.warn];
     } else if (this.st.state === 'finished') {
-      [text, color] = ['The program has finished.  Press Reset to run it again.', C.true];
+      [text, color] = ['The program has finished.  Back undoes the last instruction, Reset runs the program '
+        + 'again.', C.true];
     } else if (this.st.state === 'error') {
-      [text, color] = ['The simulation has stopped.  Press Reset to start again.', C.error];
+      [text, color] = ['The simulation has stopped.  Back undoes the instruction, Reset starts again.', C.error];
     } else if (insn === null) {
       [text, color] = ['Next: the end of the method is reached', C.warn];
     } else {

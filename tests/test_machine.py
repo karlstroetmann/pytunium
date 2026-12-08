@@ -2,9 +2,10 @@
 
 import os
 import unittest
+from unittest import mock
 
 import pytunium
-from pytunium import parse, Machine
+from pytunium import machine, parse, Machine
 from pytunium.values import UNINIT, ReturnAddress, SavedLV, StringRef, java_div, java_rem
 
 # the examples of the package (in the repository or in the installed package)
@@ -318,6 +319,87 @@ class TestPrinting(unittest.TestCase):
                                    "    invokevirtual java.io.PrintStream.println(int) void\n"
                                    "    return"))
         self.assertEqual(m.state, "error")
+
+
+def state(m):
+    """The state of the machine, comparable after back()."""
+    return ([str(v) for v in m.memory], m.sp, m.lv,
+            [(f.method.name, f.lv, f.n_args, f.n_locals) for f in m.frames],
+            m.pc, m.steps, m.state, dict(m.max_operands), set(m.warned))
+
+
+def same_event(a, b):
+    return (a.insn is b.insn and a.index == b.index and a.output == b.output
+            and a.warning == b.warning and a.formula == b.formula and a.notes == b.notes
+            and [str(v) for v in a.after.memory] == [str(v) for v in b.after.memory])
+
+
+class TestBack(unittest.TestCase):
+    def check_back(self, prog):
+        """Runs the program to its end, then goes back to its beginning and
+        compares every state and event with those of the run."""
+        m = Machine(prog)
+        states, events = [state(m)], [None]
+        while m.state == "running":
+            ev = m.step()
+            self.assertEqual(ev.index, len(events) - 1)
+            events.append(ev)
+            if not ev.error:
+                states.append(state(m))
+        end = m.state
+        if end == "error":
+            ev = m.back()                       # the failed instruction
+            self.assertEqual(m.state, "running")
+            self.assertEqual(state(m), states[-1])
+            self.assertTrue(same_event(ev, events[-2]))
+            events.pop()
+        while m.can_go_back():
+            ev = m.back()
+            self.assertEqual(state(m), states[m.steps])
+            if m.steps == 0:
+                self.assertIsNone(ev)
+            else:
+                self.assertTrue(same_event(ev, events[m.steps]))
+        self.assertEqual(m.steps, 0)
+        self.assertRaises(RuntimeError, m.back)
+        # forwards again: the same run
+        while m.state == "running":
+            m.step()
+        self.assertEqual(m.state, end)
+        return m
+
+    def test_examples(self):
+        # few steps between the checkpoints, so that back() uses many of them
+        with mock.patch.object(machine, "CHECKPOINT_INTERVAL", 7):
+            for name in ("Hello.jas", "Sum.jas"):
+                with open(os.path.join(EXAMPLES, name), encoding="utf-8") as f:
+                    m = self.check_back(parse(f.read()))
+                self.assertEqual(len(m._checkpoints), 1 + m.steps // 7 if name == "Sum.jas"
+                                 else 1)
+
+    def test_after_an_error(self):
+        with mock.patch.object(machine, "CHECKPOINT_INTERVAL", 2):
+            self.check_back(program(println("    bipush 7") + "\n    iadd\n    return"))
+
+    def test_an_error_at_the_beginning(self):
+        m = Machine(program("    iadd\n    return"))
+        m.step()
+        self.assertEqual(m.state, "error")
+        self.assertTrue(m.can_go_back())
+        self.assertIsNone(m.back())
+        self.assertEqual((m.state, m.steps, m.pc), ("running", 0, 0))
+
+    def test_warning_comes_back(self):
+        # the warning about .limit stack is given once: back() shows it again
+        m = Machine(program("    iconst_1\n    iconst_2\n    iconst_3\n    pop\n    pop\n"
+                            "    pop\n    return", stack=2))
+        events = [m.step() for _ in range(4)]
+        self.assertIsNotNone(events[2].warning)
+        ev = m.back()                           # undoes pop: iconst_3 is shown again
+        self.assertIs(ev.insn, events[2].insn)
+        self.assertEqual(ev.warning, events[2].warning)
+        m.back()                                # undoes iconst_3
+        self.assertEqual(m.step().warning, events[2].warning)
 
 
 if __name__ == "__main__":

@@ -77,6 +77,7 @@ animation).
 | Button / key                    | Effect                                                   |
 |---------------------------------|----------------------------------------------------------|
 | **Play** / Return, F5           | runs the program, animated with the chosen speed         |
+| **Back** / ←                    | undoes the last instruction (as often as wanted, see below) |
 | **Step** / Space, →, F6         | executes one instruction                                 |
 | **Step Over** / ⇧Space, ⇧→, F7  | like Step, but a method call is executed completely (see below) |
 | **Step Out** / ↑, F8            | executes the rest of the current method (see below)      |
@@ -111,6 +112,13 @@ debuggers.
   which has no caller, the button is disabled.
 
 A breakpoint, a warning or an error stops both earlier, and so does Stop.
+
+**Back** undoes the last instruction: the stack, the working area and the
+output are shown as they were one step before.  Back can be pressed until the
+beginning of the program is reached, also after the program has finished or
+has been stopped by an error.  After Back, Step executes the instruction
+again.  Back undoes single instructions, also after Play, Step Over and Step
+Out.
 
 ## Editing the program
 
@@ -269,6 +277,11 @@ The machine (`pytunium/machine.py`) does not depend on the user interface:
 every call of `Machine.step()` returns an `Event` that describes which cells
 were taken from the stack, which cells were written and the formula of the
 working area.  The user interface (`pytunium/gui.py`) animates these events.
+`Machine.back()` undoes a step.  The machine is deterministic, so it does not
+store every state: it saves the state every 1000 steps, and `back()` restores
+the last saved state before the step and executes the instructions from there
+again, which also gives back the `Event` of the step before.  Thus the history
+is complete even for millions of steps, and Back takes a few milliseconds.
 
     pytunium/
       program.py   parser for pytunia programs (Java notation and descriptors)

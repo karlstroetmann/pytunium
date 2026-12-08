@@ -49,6 +49,7 @@ def key_table(aqua):
         ]),
         ("Simulation: these keys work when the program is not being edited", [
             ("Space, →", "Step"),
+            ("←", "Back: undoes the last instruction (as often as wanted)"),
             (shift + "Space, " + shift + "→", "Step Over"),
             ("↑", "Step Out"),
             ("Return", "Play / Stop"),
