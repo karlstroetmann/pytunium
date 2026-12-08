@@ -28,8 +28,9 @@ complete history needs no copy of every state: every CHECKPOINT_INTERVAL
 steps, the state is saved, and back() restores the last checkpoint before the
 step and executes the instructions from there again.  This also gives back
 the Event of the step before, which the user interface shows.
-Machine.back_over() undoes a whole method call at once: every frame knows the
-number of steps that had been executed before its method was called.
+Machine.back_over() and Machine.back_out() undo a whole method call at once:
+every frame knows the number of steps that had been executed before its
+method was called.
 """
 
 import operator
@@ -62,7 +63,7 @@ class Frame:
     lv: int                 # the address of the first argument
     n_args: int             # number of arguments
     n_locals: int           # number of local variables (including arguments)
-    call_step: int = 0      # number of steps executed before the call (back_over)
+    call_step: int = 0      # number of steps executed before the call (back_over, back_out)
 
     @property
     def link(self):
@@ -375,6 +376,20 @@ class Machine:
             # the frame of the method that has returned
             return self._back_to(ev.before.frames[-1].call_step)
         return self.back()
+
+    def can_back_out(self):
+        """True if back_out() can undo the call of the current method, i.e.
+        the current method is not main."""
+        return len(self.frames) > 1
+
+    def back_out(self):
+        """Step Out backwards: undoes the call of the current method and
+        everything that has been executed in it.  The machine is in the state
+        before the call, and invokestatic is the next instruction again.
+        Returns the Event of the step before the call."""
+        if not self.can_back_out():
+            raise RuntimeError("main has no caller")
+        return self._back_to(self.frames[-1].call_step)
 
     def _back_to(self, target):
         """Goes back to the state after the given number of steps; returns

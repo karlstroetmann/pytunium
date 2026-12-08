@@ -14,6 +14,7 @@
 <body>
   <div id="bar">
     <button id="b-play" tabindex="-1" disabled>▶&nbsp; Play</button>
+    <button id="b-back-out" tabindex="-1" disabled>↓&nbsp; Back Out</button>
     <button id="b-back-over" tabindex="-1" disabled>↶&nbsp; Back Over</button>
     <button id="b-back" tabindex="-1" disabled>←&nbsp; Back</button>
     <button id="b-step" tabindex="-1" disabled>→&nbsp; Step</button>
@@ -27,7 +28,6 @@
     <span id="l-speed" class="dim"></span>
     <span class="sep"></span>
     <button id="b-keys" tabindex="-1">Keys&nbsp; F1</button>
-    <span id="status" class="dim"></span>
   </div>
   <div id="top">
     <div id="src">
@@ -51,6 +51,7 @@
   <div id="out-pane">
     <div class="head">
       <span class="title">Output</span>
+      <span id="status" class="dim"></span>
       <span class="links"><span id="version"></span> · <a id="lecture">Formal Languages: lecture notes and
         simulators</a> · <a id="repository">pytunium on GitHub</a></span>
     </div>

@@ -155,7 +155,8 @@ button {
 }
 
 #out-pane .links {
-  flex: 1;
+  flex: none;
+  margin-left: 24px;
   text-align: right;
   color: #8a8a8e;
   font-size: 12px;

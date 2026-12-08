@@ -487,5 +487,51 @@ class TestBackOver(unittest.TestCase):
         self.assertEqual(m.steps, 0)
 
 
+class TestBackOut(unittest.TestCase):
+    def test_sum(self):
+        with mock.patch.object(machine, "CHECKPOINT_INTERVAL", 7):
+            with open(os.path.join(EXAMPLES, "Sum.jas"), encoding="utf-8") as f:
+                prog = parse(f.read())
+            m = Machine(prog)
+            states, events = [state(m)], [None]
+            for _ in range(60):                 # into the loop of sum
+                events.append(m.step())
+                states.append(state(m))
+            self.assertEqual(m.method.name, "sum")
+            self.assertTrue(m.can_back_out())
+            ev = m.back_out()
+            self.assertEqual(m.current_instruction().text, "invokestatic Sum.sum(int) int")
+            self.assertEqual(state(m), states[4])
+            self.assertTrue(same_event(ev, events[4]))
+            self.assertFalse(m.can_back_out())  # main has no caller
+            self.assertRaises(RuntimeError, m.back_out)
+
+    def test_recursion(self):
+        # only the call of the current method is undone
+        m = Machine(program("    bipush 3\n    invokestatic Test.fact(int) int\n"
+                            "    pop\n    return", FACT))
+        while len(m.frames) < 5:                # in fact(0)
+            m.step()
+        m.step()
+        m.back_out()
+        self.assertEqual(len(m.frames), 4)
+        self.assertEqual(m.current_instruction().op, "invokestatic")
+        self.assertEqual(m.memory[m.frames[-1].lv], 1)          # in fact(1)
+        m.back_out()
+        m.back_out()
+        m.back_out()
+        self.assertEqual((len(m.frames), m.steps), (1, 1))
+
+    def test_after_an_error(self):
+        m = Machine(program("    invokestatic Test.f() void\n    return",
+                            ".method public static f() void\n    .limit locals 0\n"
+                            "    .limit stack 2\n    nop\n    iadd\n    return\n.end method"))
+        while m.state == "running":
+            m.step()
+        self.assertEqual(m.state, "error")
+        self.assertIsNone(m.back_out())         # the call was the first instruction
+        self.assertEqual((m.state, m.steps, len(m.frames)), ("running", 0, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

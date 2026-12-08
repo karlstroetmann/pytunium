@@ -256,6 +256,12 @@ def back_over():
     return _dumps({"event": None if ev is None else _event(ev), "state": _state()})
 
 
+def back_out():
+    """App.back_out: undoes the call of the current method."""
+    ev = SESSION.machine.back_out()
+    return _dumps({"event": None if ev is None else _event(ev), "state": _state()})
+
+
 def _at_end_of_call(depth):
     """App._at_end_of_call: True if the next instruction returns from the
     call that Step Over or Step Out executes."""
