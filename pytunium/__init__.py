@@ -7,7 +7,7 @@ working area where the computation of every instruction is displayed.
     python3 -m pytunium Sum.jas
 """
 
-__version__ = "0.7"
+__version__ = "0.8"
 
 from .program import parse, Program, Method, Instruction, SourceError
 from .machine import Machine, MachineError, Event
